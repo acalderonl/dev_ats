@@ -1,23 +1,17 @@
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Loader2 } from 'lucide-react'
+import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
-
-const DEMO_ACCOUNTS = [
-  { email: 'admin@atsdemo.com', rol: 'Super Admin' },
-  { email: 'reclutador@atsdemo.com', rol: 'Reclutador / Empleador' },
-  { email: 'entrevistador@atsdemo.com', rol: 'Entrevistador / Evaluador' },
-]
 
 export function LoginView() {
   const { user, login } = useAuthStore()
   const navigate = useNavigate()
-  const [email, setEmail] = useState('reclutador@atsdemo.com')
-  const [password, setPassword] = useState('Demo1234!')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
 
-  if (user) return <Navigate to="/" replace />
+  if (user) return <Navigate to="/dashboard" replace />
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -26,7 +20,7 @@ export function LoginView() {
     setLoading(false)
     if (result.ok) {
       toast.success('Sesión iniciada correctamente')
-      navigate('/')
+      navigate('/dashboard')
     } else {
       toast.error(result.message)
     }
@@ -37,7 +31,10 @@ export function LoginView() {
     // de las franjas del sitio.
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-700 via-brand-600 to-brand-900 px-4 py-10">
       <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl sm:p-8">
-        <div className="mb-6 text-center">
+        <Link to="/" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-slate-600">
+          <ArrowLeft size={15} /> Ver vacantes
+        </Link>
+        <div className="mb-6 mt-4 text-center">
           <img src="/escudo-anai.svg" alt="Escudo de la ANAI" className="mx-auto mb-4 h-20 w-auto" />
           <h1 className="text-xl font-semibold tracking-wide text-escudo">ANAI</h1>
           <p className="mt-0.5 text-xs leading-snug text-slate-500">
@@ -75,14 +72,6 @@ export function LoginView() {
             Ingresar
           </button>
         </form>
-        <div className="mt-4 space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
-          <p className="font-medium text-slate-600">Cuentas de demo (contraseña: Demo1234!)</p>
-          {DEMO_ACCOUNTS.map((acc) => (
-            <p key={acc.email}>
-              {acc.email} — {acc.rol}
-            </p>
-          ))}
-        </div>
       </div>
     </div>
   )

@@ -14,10 +14,12 @@ from app.api.v1 import (
     evaluaciones,
     media,
     postulaciones,
+    preguntas_filtro,
     public,
     roles,
     usuarios,
     vacantes,
+    verificaciones,
 )
 
 api_router = APIRouter()
@@ -27,11 +29,13 @@ api_router.include_router(roles.router, prefix="/roles", tags=["Roles y permisos
 api_router.include_router(cargos.router, prefix="/cargos", tags=["Cargos"])
 api_router.include_router(catalogos.router, prefix="/catalogos", tags=["Catálogos"])
 api_router.include_router(competencias.router, prefix="/competencias", tags=["Competencias"])
+api_router.include_router(preguntas_filtro.router, prefix="/preguntas-filtro", tags=["Preguntas filtro"])
 api_router.include_router(vacantes.router, prefix="/vacantes", tags=["Vacantes"])
 api_router.include_router(convocatorias.router, prefix="/convocatorias", tags=["Convocatorias"])
 api_router.include_router(public.router, prefix="/public", tags=["Portal Público"])
 api_router.include_router(postulaciones.router, prefix="/postulaciones", tags=["Pipeline"])
 api_router.include_router(evaluaciones.router, prefix="/postulaciones", tags=["Evaluaciones"])
+api_router.include_router(verificaciones.router, prefix="/postulaciones", tags=["Verificaciones"])
 api_router.include_router(contactos.router, prefix="/contactos", tags=["Contactos"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["Dashboard"])
 api_router.include_router(configuracion.router, prefix="/configuracion", tags=["Configuración"])

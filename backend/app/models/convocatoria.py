@@ -29,7 +29,8 @@ ESTADOS = ("borrador", "abierta", "cerrada")
 # "compartido" NO es "publicado": al abrir el compositor de LinkedIn entregamos el
 # contenido, pero quien pulsa Publicar es la persona y el sistema no puede saber si lo
 # hizo. Decir "publicado" sin saberlo sería mentir en la pantalla.
-ESTADOS_DEL_POST = ("borrador", "programado", "compartido", "publicado", "error")
+# Sin "programado": prometía publicar solo a una hora y nada lo hacía todavía.
+ESTADOS_DEL_POST = ("borrador", "compartido", "publicado", "error")
 
 
 class Convocatoria(Base):
@@ -52,7 +53,6 @@ class Convocatoria(Base):
     asunto: Mapped[str | None] = mapped_column(String(200), nullable=True)
     post_cuerpo: Mapped[str | None] = mapped_column(Text, nullable=True)
     post_imagen_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    post_programado_para: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     post_estado: Mapped[str] = mapped_column(String(20), default="borrador", nullable=False)
     post_publicado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     post_error: Mapped[str | None] = mapped_column(Text, nullable=True)

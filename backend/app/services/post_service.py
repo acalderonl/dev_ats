@@ -24,8 +24,13 @@ def origen_del_frontend(request: Request) -> str:
 
 
 def url_publica(request: Request, convocatoria: Convocatoria) -> str:
-    """El enlace por el que entra el postulante. Es de la convocatoria, no de la vacante."""
-    return f"{origen_del_frontend(request)}/postular/{convocatoria.slug}"
+    """El enlace por el que entra el postulante. Es de la convocatoria, no de la vacante.
+
+    Lleva al detalle (`/vacantes/{slug}`), no directo a subir el PDF: ahí es donde se
+    lee el descriptivo del cargo antes de postular, con su propio botón «Postular a
+    esta vacante» que ya lleva a `/postular/{slug}`.
+    """
+    return f"{origen_del_frontend(request)}/vacantes/{convocatoria.slug}"
 
 
 def etiqueta(texto: str) -> str:
@@ -52,17 +57,25 @@ def etiquetas(vacante: Vacante) -> str:
 
 
 def texto_del_post(convocatoria: Convocatoria, enlace: str) -> str:
-    """El texto que se publica. Las condiciones salen de la vacante; el ciclo, de aquí."""
+    """El texto que se publica. Las condiciones salen de la vacante; el ciclo, de aquí.
+
+    Lo que se enseña de las condiciones respeta `campos_visibles`: un campo marcado
+    como no visible existe igual para el equipo, pero no sale en lo que se publica.
+    """
     vacante = convocatoria.vacante
-    partes = [convocatoria.asunto or vacante.titulo, "", convocatoria.post_cuerpo or vacante.descripcion]
-    if vacante.remuneracion is not None:
+    visibles = vacante.campos_visibles or {}
+    cuerpo = convocatoria.post_cuerpo or (vacante.cargo.mision if vacante.cargo else None) or ""
+    partes = [convocatoria.asunto or vacante.titulo, "", cuerpo]
+    if visibles.get("remuneracion", True) and vacante.remuneracion is not None:
         partes.append(f"Remuneración: ${vacante.remuneracion:,.2f}")
-    if vacante.hora_entrada and vacante.hora_salida:
+    if visibles.get("jornada", True) and vacante.hora_entrada and vacante.hora_salida:
         partes.append(f"Horario: {vacante.hora_entrada:%H:%M} a {vacante.hora_salida:%H:%M}")
-    if vacante.tipo_contrato:
+    if visibles.get("tipo_contrato", True) and vacante.tipo_contrato:
         partes.append(f"Tipo de contrato: {vacante.tipo_contrato.nombre}")
+    # Cada campo personalizado decide por su cuenta si sale: se inventan uno por uno,
+    # así que no hay un interruptor único que tenga sentido para todos a la vez.
     for campo in vacante.campos_personalizados or []:
-        if campo.get("valor"):
+        if campo.get("valor") and campo.get("visible", True):
             partes.append(f"{campo['etiqueta']}: {campo['valor']}")
     # La fecha de cierre mueve a postular hoy en vez de "luego lo miro".
     partes.append(f"Postulaciones hasta el {convocatoria.fecha_limite:%d/%m/%Y}")
@@ -82,17 +95,18 @@ def armar_vista_previa(convocatoria: Convocatoria, enlace: str, autor: str) -> V
     """Lo que se verá, construido con las **mismas** piezas que se publican."""
     vacante = convocatoria.vacante
     texto = texto_del_post(convocatoria, enlace)
+    descripcion_de_la_tarjeta = convocatoria.post_cuerpo or (vacante.cargo.mision if vacante.cargo else None) or ""
     return VistaPreviaDelPost(
         asunto=convocatoria.asunto or vacante.titulo,
         cuerpo=texto,
         imagen_url=convocatoria.post_imagen_url,
         enlace_para_postular=enlace,
-        visibilidad=vacante.visibilidad,
+        visible_publica=vacante.visible_publica,
+        visible_interna=vacante.visible_interna,
         destinatarios_internos=vacante.destinatarios_internos or [],
-        programado_para=convocatoria.post_programado_para,
         caracteres=len(texto),
         tarjeta_titulo=convocatoria.asunto or vacante.titulo,
-        tarjeta_descripcion=convocatoria.post_cuerpo or vacante.descripcion,
+        tarjeta_descripcion=descripcion_de_la_tarjeta,
         tarjeta_dominio=urlparse(enlace).netloc or "",
         autor=autor,
     )

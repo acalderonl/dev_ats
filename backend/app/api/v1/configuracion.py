@@ -30,6 +30,7 @@ from app.schemas.configuracion import (
     JornadaUpdate,
     PruebaDeCorreo,
     RetornoDeLinkedIn,
+    SaldoOpenRouter,
     TokenPegado,
     UrlDeConexion,
 )
@@ -61,6 +62,18 @@ def guardar_configuracion(
         configuracion_service.escribir(db, clave, valor)
     db.commit()
     return ConfiguracionOut(**configuracion_service.estado_de_configuracion(db))
+
+
+@router.get("/openrouter/saldo", response_model=SaldoOpenRouter)
+def saldo_openrouter(
+    db: Session = Depends(get_db), _: Usuario = Depends(require_roles("super_admin"))
+) -> SaldoOpenRouter:
+    """Lo que queda de la clave de OpenRouter, para verlo sin salir de la aplicación."""
+    configurado = configuracion_service.leer_secreto(db, "openrouter_api_key") is not None
+    datos = configuracion_service.saldo_openrouter(db)
+    if datos is None:
+        return SaldoOpenRouter(configurado=configurado)
+    return SaldoOpenRouter(configurado=True, **datos)
 
 
 # -------------------------------------------------------------------------- Correo

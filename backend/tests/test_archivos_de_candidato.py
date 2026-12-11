@@ -42,6 +42,15 @@ def test_la_foto_se_guarda_y_devuelve_una_url_privada(client):
     assert respuesta.json()["url"].startswith("/api/v1/archivos/postulantes/")
 
 
+def test_el_adjunto_de_una_formacion_complementaria_se_guarda(client):
+    """Mismo camino que el CV: un certificado también es un documento del candidato."""
+    respuesta = _subir(client, "adjunto", "diplomado.pdf", UN_PDF)
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["url"].startswith("/api/v1/archivos/postulantes/")
+    assert respuesta.json()["url"].endswith(".pdf")
+
+
 def test_una_foto_que_no_es_imagen_se_rechaza(client):
     """El tipo se decide por los bytes: un `.png` puede ser cualquier cosa."""
     respuesta = _subir(client, "foto", "yo.png", b"esto es texto, no una imagen")

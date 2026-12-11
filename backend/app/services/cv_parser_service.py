@@ -70,6 +70,83 @@ def _extract_text_from_docx(raw: bytes) -> str:
         )
 
 
+# Proporción ancho/alto razonable para una foto de perfil: cuadrada o algo vertical.
+# Fuera de este rango es casi siempre un encabezado, una franja decorativa o un logo
+# apaisado, no una cara. El tamaño mínimo descarta íconos.
+_PROPORCION_DE_FOTO = (0.6, 1.3)
+_LADO_MINIMO_DE_FOTO = 100
+
+
+def extraer_foto_de_pdf(contenido: bytes) -> bytes | None:
+    """La foto de perfil que trae el PDF en su primera página, como JPEG, o `None`
+    si no encuentra ninguna reconstruible.
+
+    No es IA: un modelo de visión puede *describir* una imagen, pero no devolverla.
+    Esto extrae, byte a byte, la imagen que el PDF ya trae incrustada —la misma que
+    insertó quien armó el CV—, con una heurística de tamaño y proporción para elegir
+    la que probablemente sea la foto y no un logo o un ícono.
+
+    Cuando el PDF la trae ya comprimida como JPEG o PNG (lo más común), se devuelve
+    tal cual. Cuando son píxeles crudos (`FlateDecode`), se reconstruye con Pillow a
+    partir del ancho, el alto y el número de componentes de color que declara el PDF;
+    si esa cuenta no cuadra (una paleta indexada, menos de 8 bits...), se descarta en
+    vez de arriesgarse a guardar una imagen con los colores corridos.
+    """
+    try:
+        with pdfplumber.open(io.BytesIO(contenido)) as pdf:
+            if not pdf.pages:
+                return None
+            candidatas = []
+            for img in pdf.pages[0].images:
+                ancho, alto = img.get("srcsize") or (img.get("width"), img.get("height"))
+                if not ancho or not alto:
+                    continue
+                if ancho < _LADO_MINIMO_DE_FOTO or alto < _LADO_MINIMO_DE_FOTO:
+                    continue
+                proporcion = ancho / alto
+                if not (_PROPORCION_DE_FOTO[0] <= proporcion <= _PROPORCION_DE_FOTO[1]):
+                    continue
+                candidatas.append((ancho * alto, ancho, alto, img))
+
+            if not candidatas:
+                return None
+            candidatas.sort(key=lambda c: c[0], reverse=True)
+            _, ancho, alto, mejor = candidatas[0]
+
+            try:
+                datos = mejor["stream"].get_data()
+            except Exception:
+                return None
+
+            if datos[:3] == b"\xff\xd8\xff" or datos[:8] == b"\x89PNG\r\n\x1a\n":
+                return datos
+
+            if ancho * alto == 0:
+                return None
+            componentes = len(datos) / (ancho * alto)
+            modo = {1: "L", 3: "RGB", 4: "CMYK"}.get(round(componentes))
+            if modo is None or abs(componentes - round(componentes)) > 0.01:
+                return None
+
+            from PIL import Image
+
+            imagen = Image.frombytes(modo, (ancho, alto), datos)
+            buffer = io.BytesIO()
+            imagen.convert("RGB").save(buffer, format="JPEG", quality=88)
+            return buffer.getvalue()
+    except Exception:
+        # Una foto que no se pudo sacar no es un motivo para que falle la lectura
+        # del CV entero: se sigue sin ella, igual que si nunca hubiera habido una.
+        return None
+
+
+def extraer_texto_de_docx_bytes(raw: bytes) -> str:
+    """Igual que `_extract_text_from_docx`, pero público: lo usa la importación masiva
+    (`app/tasks/importacion_tasks.py`), que ya tiene los bytes en disco y no un
+    `UploadFile` de una petición HTTP."""
+    return _extract_text_from_docx(raw)
+
+
 def _guess_nombres_apellidos(lines: list[str]) -> tuple[str | None, str | None]:
     for line in lines[:5]:
         cleaned = line.strip()

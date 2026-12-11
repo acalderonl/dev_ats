@@ -10,7 +10,7 @@ ve su propia foto desde el archivo que acaba de elegir, sin pedirla de vuelta.
 """
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 
 from app.core.security import get_current_user
 from app.models.usuario import Usuario
@@ -20,6 +20,5 @@ router = APIRouter()
 
 
 @router.get("/postulantes/{nombre}")
-def servir_archivo_de_candidato(nombre: str, _: Usuario = Depends(get_current_user)) -> FileResponse:
-    destino = almacenamiento_service.ruta_de_candidato(nombre)
-    return FileResponse(destino)
+def servir_archivo_de_candidato(nombre: str, _: Usuario = Depends(get_current_user)) -> StreamingResponse:
+    return almacenamiento_service.servir_archivo_de_candidato(nombre)

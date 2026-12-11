@@ -15,7 +15,7 @@ también **el contrato del robot de ETL**: lo que extraiga tiene que caber en es
 |---|---|---|
 | 1 | Importa tu CV | Sube el archivo. Se **guarda** y se lee; lo leído rellena los pasos 2 y 3 |
 | 2 | Datos personales | Identidad y contacto. Todo obligatorio |
-| 3 | Información adicional | Educación, idiomas, experiencia, redes y expectativas |
+| 3 | Información adicional | Educación, formación complementaria, idiomas, experiencia, redes y expectativas |
 
 Se puede saltar el paso 1 y escribirlo todo a mano.
 
@@ -59,6 +59,17 @@ Más, en `postulantes`:
 - `nivel_instruccion` — **no se pregunta**: lo calcula el servidor con el nivel más alto de la
   lista. Es una copia a propósito, porque el directorio de contactos filtra por él en cada
   búsqueda y bajar a la tabla cada vez saldría más caro.
+
+### Formación complementaria → tabla `postulante_formacion_complementaria` (una fila por formación)
+
+`tipo_formacion` · `nombre_tematica` · `institucion` · `numero_horas` · `fin_mes` + `fin_anio` ·
+`certificado_url`
+
+No es educación formal (eso es la lista de arriba, títulos reglados): son cursos,
+capacitaciones, talleres, diplomados o certificaciones. `certificado_url` es un adjunto propio
+de cada formación —no el CV del paso 1—, sube por `POST /api/v1/public/adjunto` y vive en el
+mismo sitio privado que la foto y el CV. El lector de CV intenta rellenar todo lo demás, pero
+nunca ese adjunto: nadie puede subir un archivo que no tiene.
 
 ### Idiomas → tabla `postulante_idiomas`
 

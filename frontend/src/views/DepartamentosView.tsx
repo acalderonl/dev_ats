@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Building2, Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react'
+import { ArrowLeft, Briefcase, Building2, Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/common/Badge'
 import { Card } from '@/components/common/Card'
@@ -175,62 +175,60 @@ export function DepartamentosView() {
         // Lista, no tarjetas: a propósito distinta de Cargos. Son pocos registros y de
         // una sola línea cada uno; una grilla de tarjetas repetiría un patrón pensado
         // para fichas con contenido (actividades, competencias...) que aquí no hay.
-        <Card className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
-            <thead className="border-b border-slate-100 bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Nombre</th>
-                <th className="px-4 py-3">Cargos</th>
-                <th className="px-4 py-3">Estado</th>
-                <th className="px-4 py-3 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibles.map((d) => (
-                <tr key={d.id} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
-                  <td className="px-4 py-3">
-                    <p className="flex items-center gap-2 font-medium text-slate-800">
-                      <Building2 size={15} className="shrink-0 text-slate-400" />
-                      {d.nombre}
-                    </p>
-                    {d.descripcion && <p className="mt-0.5 pl-[23px] text-xs text-slate-500">{d.descripcion}</p>}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{d.cargos}</td>
-                  <td className="px-4 py-3">
-                    {d.es_sistema ? (
-                      <Badge tone="slate">Del sistema</Badge>
-                    ) : (
-                      <Badge tone={d.activo ? 'green' : 'slate'}>{d.activo ? 'Activo' : 'Inactivo'}</Badge>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    {!d.es_sistema && (
-                      <div className="flex justify-end gap-1">
-                        <button
-                          onClick={() => abrirEdicion(d)}
-                          title="Editar"
-                          className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <Pencil size={15} />
-                        </button>
-                        <button
-                          onClick={() => setAConfirmar(d)}
-                          title={d.activo ? 'Desactivar' : 'Reactivar'}
-                          className={`rounded-md p-1.5 ${
-                            d.activo
-                              ? 'text-slate-400 hover:bg-red-50 hover:text-red-600'
-                              : 'text-brand-600 hover:bg-brand-50'
-                          }`}
-                        >
-                          {d.activo ? <PowerOff size={15} /> : <Power size={15} />}
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <Card className="divide-y divide-slate-100 overflow-hidden p-0">
+          {visibles.map((d) => (
+            <div
+              key={d.id}
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 transition-colors hover:bg-slate-50/70"
+            >
+              <span
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                  d.activo || d.es_sistema ? 'bg-brand-50 text-brand-600' : 'bg-slate-100 text-slate-400'
+                }`}
+              >
+                <Building2 size={18} />
+              </span>
+
+              <div className="min-w-[160px] flex-1">
+                <p className="font-medium text-slate-800">{d.nombre}</p>
+                {d.descripcion && <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{d.descripcion}</p>}
+              </div>
+
+              <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                <Briefcase size={12} className="text-slate-400" />
+                {d.cargos} {d.cargos === 1 ? 'cargo' : 'cargos'}
+              </span>
+
+              {d.es_sistema ? (
+                <Badge tone="slate">Del sistema</Badge>
+              ) : (
+                <Badge tone={d.activo ? 'green' : 'slate'}>{d.activo ? 'Activo' : 'Inactivo'}</Badge>
+              )}
+
+              {!d.es_sistema && (
+                <div className="ml-auto flex shrink-0 gap-1.5">
+                  <button
+                    onClick={() => abrirEdicion(d)}
+                    title="Editar"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-brand-300 hover:text-brand-700"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    onClick={() => setAConfirmar(d)}
+                    title={d.activo ? 'Desactivar' : 'Reactivar'}
+                    className={`rounded-lg border p-1.5 ${
+                      d.activo
+                        ? 'border-slate-200 bg-white text-slate-500 hover:border-red-300 hover:bg-red-50 hover:text-red-600'
+                        : 'border-brand-200 bg-white text-brand-600 hover:border-brand-300 hover:bg-brand-50'
+                    }`}
+                  >
+                    {d.activo ? <PowerOff size={14} /> : <Power size={14} />}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
         </Card>
       )}
 

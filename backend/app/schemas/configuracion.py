@@ -29,6 +29,8 @@ class ConfiguracionUpdate(BaseModel):
     smtp_remitente: str | None = None
     smtp_password: str | None = None
     dominios_corporativos: str | None = None
+    openrouter_api_key: str | None = None
+    openrouter_modelo: str | None = None
     anthropic_api_key: str | None = None
     anthropic_modelo: str | None = None
 
@@ -72,6 +74,7 @@ class ConfiguracionOut(BaseModel):
     smtp_usuario: str | None = None
     smtp_remitente: str | None = None
     dominios_corporativos: str | None = None
+    openrouter_modelo: str | None = None
     anthropic_modelo: str | None = None
 
     # Los secretos se informan, no se devuelven.
@@ -84,6 +87,9 @@ class ConfiguracionOut(BaseModel):
     smtp_password: None = None
     smtp_password_configurado: bool = False
     smtp_password_pista: str | None = None
+    openrouter_api_key: None = None
+    openrouter_api_key_configurado: bool = False
+    openrouter_api_key_pista: str | None = None
     anthropic_api_key: None = None
     anthropic_api_key_configurado: bool = False
     anthropic_api_key_pista: str | None = None
@@ -92,6 +98,17 @@ class ConfiguracionOut(BaseModel):
 class PruebaDeCorreo(BaseModel):
     ok: bool
     mensaje: str
+
+
+class SaldoOpenRouter(BaseModel):
+    """Lo que queda de la clave de OpenRouter, consultado en vivo. `None` en
+    `limite`/`restante` significa que esa clave no tiene techo puesto, no que falte
+    el dato."""
+
+    configurado: bool
+    usado: float | None = None
+    limite: float | None = None
+    restante: float | None = None
 
 
 class EstadoLinkedIn(BaseModel):

@@ -58,8 +58,25 @@ class Settings(BaseSettings):
 
     # Dónde se guardan las imágenes de los posts. Es un volumen montado en el
     # contenedor, así que sobrevive a `docker compose down` (no a `down -v`).
+    # `media_root` ya no se escribe: queda solo para que la migración a MinIO
+    # (`scripts/migrar_a_minio.py`) pueda leer lo que había antes en disco.
     media_root: str = "/app/media"
     media_url_base: str = "/api/v1/media"
+
+    # Todos los archivos (imagen del post, CV, foto y video del candidato) viven en
+    # MinIO, no en disco. Dos buckets, mismo criterio de siempre: `posts` es público
+    # —LinkedIn y el correo tienen que poder verlo sin token— y `postulantes` pide
+    # sesión, porque ahí vive lo que es dato personal.
+    minio_endpoint: str = "minio:9000"
+    minio_access_key: str = "ats_minio_admin"
+    minio_secret_key: str = "ats_minio_password"
+    minio_secure: bool = False
+    minio_bucket_posts: str = "posts"
+    minio_bucket_postulantes: str = "postulantes"
+
+    # Cola para la importación masiva de candidatos (app/tasks): un contenedor de
+    # Celery lee muchos PDF/Word/foto en segundo plano para no bloquear la petición.
+    redis_url: str = "redis://redis:6379/0"
 
     default_admin_email: str = "admin@atsdemo.com"
     default_admin_password: str = "Admin123!"

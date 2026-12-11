@@ -4,9 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
-from app.models.vacante import VISIBILIDADES
-from app.schemas.cargo import PreguntaFiltroOut
-from app.schemas.convocatoria import ConvocatoriaCreate, ConvocatoriaOut
+from app.models.vacante import CAMPOS_VISIBLES_POR_DEFECTO
+from app.schemas.cargo import (
+    Actividad,
+    CompetenciaDelCargoOut,
+    ItemDeEducacionOut,
+    NivelDelCargoOut,
+    PreguntaFiltroOut,
+)
+from app.schemas.convocatoria import ConvocatoriaOut
 
 MAXIMO_CAMPOS_PERSONALIZADOS = 20
 
@@ -14,6 +20,9 @@ MAXIMO_CAMPOS_PERSONALIZADOS = 20
 class CampoPersonalizado(BaseModel):
     etiqueta: str = Field(max_length=100)
     valor: str = Field(default="", max_length=500)
+    # Si sale en la publicación (portal, post). Cada campo lo lleva aparte, porque los
+    # inventa quien publica uno por uno: un interruptor único para todos no serviría.
+    visible: bool = True
 
     @field_validator("etiqueta")
     @classmethod
@@ -24,35 +33,48 @@ class CampoPersonalizado(BaseModel):
         return limpio
 
 
+CAMPOS_VISIBLES_CONOCIDOS = set(CAMPOS_VISIBLES_POR_DEFECTO)
+
+
 class VacanteCreate(BaseModel):
     """Las condiciones del puesto. El título no está: sale del cargo.
 
-    `primera_convocatoria` solo cuenta al **crear**: una vacante nace con su
-    convocatoria 1, para que «Nueva vacante» siga siendo un paso y no dos. Al editar se
-    ignora; el ciclo se toca desde `/convocatorias`.
+    Nace en **borrador**: no lleva nada del ciclo, ni siquiera una convocatoria. Esa
+    decisión se toma al activarla (`POST /{id}/activar`), que es también donde se pide
+    la fecha límite y nace la convocatoria 1. Mientras está en borrador no hay nada que
+    compartir ni publicar, porque no existe ningún enlace todavía.
     """
 
     cargo_id: int
-    descripcion: str
 
     remuneracion: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     jornada_horas: Decimal | None = Field(default=None, gt=0, le=24, max_digits=4, decimal_places=2)
     hora_entrada: time | None = None
     hora_salida: time | None = None
     tipo_contrato_id: int | None = None
+    # Sin límite si no se pone nada. Información interna: no tiene su propio ojo en
+    # `campos_visibles` porque nunca sale en la publicación.
+    plazas: int | None = Field(default=None, ge=1)
     campos_personalizados: list[CampoPersonalizado] = []
+    # Qué de lo de arriba sale en la publicación (portal, post, tarjeta de LinkedIn).
+    # El dato interno siempre existe; esto solo decide si se enseña hacia afuera.
+    campos_visibles: dict[str, bool] = Field(default_factory=lambda: dict(CAMPOS_VISIBLES_POR_DEFECTO))
 
-    visibilidad: str = "publica"
+    # Sin "mixta": las dos casillas marcadas es lo que antes era mixta.
+    visible_publica: bool = True
+    visible_interna: bool = False
     destinatarios_internos: list[EmailStr] = []
+    # Títulos/preguntas del paso 4 (videorespuesta). Solo tienen efecto si la vacante es
+    # interna; como mucho dos, porque una sola grabación responde a todas (GrabadorDeVideo).
+    preguntas_video: list[str] = []
 
-    primera_convocatoria: ConvocatoriaCreate | None = None
-
-    @field_validator("visibilidad")
+    @field_validator("preguntas_video")
     @classmethod
-    def visibilidad_conocida(cls, v: str) -> str:
-        if v not in VISIBILIDADES:
-            raise ValueError(f"Visibilidad inválida: {v}. Debe ser una de {', '.join(VISIBILIDADES)}")
-        return v
+    def preguntas_video_limpias(cls, v: list[str]) -> list[str]:
+        limpias = [p.strip() for p in v if p.strip()]
+        if len(limpias) > 2:
+            raise ValueError("Como mucho dos preguntas de video")
+        return limpias
 
     @field_validator("campos_personalizados")
     @classmethod
@@ -64,14 +86,25 @@ class VacanteCreate(BaseModel):
             raise ValueError("Hay dos campos personalizados con la misma etiqueta")
         return v
 
+    @field_validator("campos_visibles")
+    @classmethod
+    def campos_visibles_conocidos(cls, v: dict[str, bool]) -> dict[str, bool]:
+        # Se descarta lo que no se reconoce en vez de rechazarlo: una vacante guardada
+        # antes de que `campos_personalizados` tuviera su propio `visible` todavía trae
+        # esa clave vieja en lo que el formulario reenvía al editar, y eso no debería
+        # impedir guardar el resto.
+        conocidos = {k: val for k, val in v.items() if k in CAMPOS_VISIBLES_CONOCIDOS}
+        return {**CAMPOS_VISIBLES_POR_DEFECTO, **conocidos}
+
     @model_validator(mode="after")
     def coherencia(self):
         if self.hora_entrada and self.hora_salida and self.hora_entrada == self.hora_salida:
             raise ValueError("La hora de entrada y la de salida no pueden ser la misma")
-        # Una vacante interna sin destinatarios no llega a nadie: es un error de uso,
-        # no un caso válido que convenga dejar pasar en silencio.
-        if self.visibilidad in ("interna", "mixta") and not self.destinatarios_internos:
-            raise ValueError("Una vacante interna o mixta necesita al menos un correo destinatario")
+        if not self.visible_publica and not self.visible_interna:
+            raise ValueError("La vacante tiene que ser visible en algún lado: pública, interna, o las dos")
+        # Los destinatarios internos ya no se piden aquí (se gestionan aparte): una
+        # vacante interna sin ellos todavía no puede usar "enviar interno", pero eso lo
+        # avisa ese endpoint, no la creación de la vacante.
         return self
 
 
@@ -87,22 +120,28 @@ class VacanteOut(BaseModel):
     id: UUID
     cargo_id: int
     titulo: str
-    descripcion: str
 
     remuneracion: Decimal | None
     jornada_horas: Decimal | None
     hora_entrada: time | None
     hora_salida: time | None
     tipo_contrato_id: int | None
+    plazas: int | None = None
     # Nombre resuelto. Se llama distinto que la relación del modelo a propósito:
     # `model_validate` mapea por nombre y tomaría el objeto ORM en lugar del texto.
     tipo_contrato_nombre: str | None = None
     campos_personalizados: list[CampoPersonalizado]
+    campos_visibles: dict[str, bool]
 
-    visibilidad: str
+    visible_publica: bool
+    visible_interna: bool
     destinatarios_internos: list[str]
+    preguntas_video: list[str]
 
     empleador_id: UUID
+    # "borrador" | "activa" | "inactiva". `activa` es el equivalente en booleano (True
+    # solo cuando estado == "activa"), para lo que solo necesita esa pregunta.
+    estado: str
     activa: bool
     creado_en: datetime
 
@@ -120,16 +159,53 @@ class VacantePublicaOut(BaseModel):
     vacante_id: UUID
     numero: int
     titulo: str
-    descripcion: str
     slug: str
     fecha_limite: datetime
     cargo_nombre: str
+    departamento: str
     remuneracion: Decimal | None = None
     hora_entrada: time | None = None
     hora_salida: time | None = None
     tipo_contrato: str | None = None
     campos_personalizados: list[CampoPersonalizado] = []
     preguntas_filtro: list[PreguntaFiltroOut] = []
+
+    # El descriptivo del cargo (lo que el candidato ve como "requisitos del puesto"):
+    # misión, actividades y lo exigido en educación, experiencia y competencias. Es del
+    # cargo, no de la vacante, pero el candidato lo ve como una sola ficha.
+    cargo_mision: str | None = None
+    cargo_actividades: list[Actividad] = []
+    niveles_educacion: list[NivelDelCargoOut] = []
+    titulos: list[ItemDeEducacionOut] = []
+    areas_academicas: list[ItemDeEducacionOut] = []
+    experiencia_requerida: str | None = None
+    experiencia_empresas_similares: bool = False
+    experiencia_cargos_similares: bool = False
+    experiencia_interna_otros_cargos: bool = False
+    competencias: list[CompetenciaDelCargoOut] = []
+    # El paso 4 del formulario (videorespuesta) solo se ofrece en vacantes internas, y
+    # solo si además hay preguntas configuradas para él.
+    visible_interna: bool = False
+    preguntas_video: list[str] = []
+
+
+class VacanteListaPublicaOut(BaseModel):
+    """Una fila del listado público (la landing antes del login): lo justo para una
+    tarjeta, no el detalle completo que sí lleva `VacantePublicaOut`."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    vacante_id: UUID
+    titulo: str
+    slug: str
+    fecha_limite: datetime
+    cargo_nombre: str
+    departamento: str
+    remuneracion: Decimal | None = None
+    hora_entrada: time | None = None
+    hora_salida: time | None = None
+    tipo_contrato: str | None = None
 
 
 class ImagenSubidaOut(BaseModel):

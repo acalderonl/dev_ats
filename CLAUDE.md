@@ -41,6 +41,13 @@ Servicios expuestos:
 - Frontend: [http://localhost:3000](http://localhost:3000)
 - Backend (API + docs interactivos): [http://localhost:8000/docs](http://localhost:8000/docs)
 - PostgreSQL: `localhost:5432`
+- Consola de MinIO (solo desarrollo): [http://localhost:9001](http://localhost:9001)
+
+Dos contenedores más sin puerto propio —`redis` (cola de Celery) y `celery_worker` (misma
+imagen que `backend`, procesa la importación masiva de candidatos en segundo plano)— y uno con
+puerto, `minio` (`9000` la API, `9001` la consola; todos los archivos subidos viven ahí, ver
+«Archivos subidos»). Si se cambia `requirements.txt`, hace falta reconstruir `backend` y
+`celery_worker`: `docker compose up -d --build backend celery_worker`.
 
 Ambos `backend/` y `frontend/` se montan como volumen: los cambios en el código
 recargan en caliente (uvicorn `--reload` / Vite HMR) sin necesidad de reconstruir
@@ -123,16 +130,52 @@ El formulario de postulación son **tres pasos** y pide el esquema entero que en
 institución. El mapeo campo por campo —qué se pide, en qué columna cae y qué busca el lector—
 está en **`docs/FORMULARIO_DEL_CANDIDATO.md`**, y es el contrato del futuro robot de ETL.
 
-Dos lectores, y el orden importa:
+Tres niveles, y el orden importa:
 
-- `extraccion_cv_service.py` es el bueno: manda el archivo a Claude y devuelve los ~40 campos
-  del formulario. Es lo que usa `POST /api/v1/public/leer-cv`, que además **guarda el archivo**
-  en la misma subida: pedirlo dos veces costaría otra llamada de pago.
+- `extraccion_cv_service.py` es el bueno: devuelve los ~40 campos del formulario. Prueba
+  **OpenRouter** primero (el proveedor de IA de la institución; como no acepta un PDF como
+  documento, cada página se convierte antes a imagen con `pdf2image`/`poppler-utils`) y, si no
+  está configurado o falla, cae a **Claude directo** (que sí acepta el PDF tal cual). Las dos
+  claves se ponen en **Configuración → Lectura automática del CV** (`super_admin`); ninguna es
+  obligatoria, pero sin alguna de las dos el lector no pasa del siguiente nivel. Es lo que usa
+  `POST /api/v1/public/leer-cv`, que además **guarda el archivo** en la misma subida: pedirlo dos
+  veces costaría otra llamada de pago. La misma función `extraer()` la reutiliza la importación
+  masiva (`app/tasks/importacion_tasks.py`).
 - `cv_parser_service.py` extrae texto de `.pdf` (pdfplumber) y `.docx` (docx2txt) y aplica
-  **heurísticas con expresiones regulares** (no IA). Es el respaldo cuando no hay clave de
-  Anthropic configurada: saca cuatro campos y **lo dice**, en vez de aparentar que leyó el CV.
+  **heurísticas con expresiones regulares** (no IA). Es el respaldo cuando no hay ninguna clave
+  configurada, o cuando los dos proveedores fallaron: saca cuatro campos y **lo dice**, en vez de
+  aparentar que leyó el CV.
 
 El `.doc` binario legado no se soporta en ninguno de los dos (se pide `.docx` o `.pdf`).
+
+### Importación masiva de candidatos
+
+Desde una convocatoria abierta (`/convocatorias`, botón «Importar candidatos»), el reclutador
+sube de golpe varios CV (PDF, Word o foto) para una misma vacante. Cada archivo se guarda y se
+encola como una tarea de **Celery** (`app/tasks/importacion_tasks.py`, contenedor
+`celery_worker` aparte, cola en Redis): lee el archivo con `extraccion_cv_service.extraer()`
+y, si trae nombre, apellido, cédula y correo, **crea la postulación directo, sin que nadie la
+revise** —si falta algo, esa fila queda en `error` y el resto del lote sigue—. Dos tablas:
+`ImportacionMasiva` (el lote) e `ImportacionArchivo` (un archivo, su propio estado). El
+candidato importado así **no tiene `acepto_privacidad_en`**: nadie aceptó nada, lo subió el
+reclutador en su nombre; decisión tomada a falta de una política explícita, a revisar si hace
+falta otra.
+
+### Paso 4: videorespuesta (solo vacantes internas)
+
+Quien postula a una vacante **interna** (`vacante.visible_interna`, lo dice `VacantePublicaOut`)
+ve un cuarto paso, después de «Información adicional»: grabarse respondiendo una o dos preguntas
+fijas (`PREGUNTAS_VIDEO` en `PostularView.tsx`; no hay pantalla para editarlas todavía, es la
+misma decisión que con las preguntas filtro en M1.5). `GrabadorDeVideo.tsx` usa
+`MediaRecorder` del navegador, corta sola la grabación a los 60 segundos, y deja **omitir cada
+pregunta por separado**: el paso entero es opcional y omitirlo no descarta la postulación ni
+resta puntaje (`Postulacion.video_respuestas`, JSONB, igual que `respuestas_filtro`). El video
+se sube a `POST /public/video-respuesta` y queda en el bucket privado de MinIO, igual que el CV.
+
+🔴 **Antes de este cambio, `/public/vacantes/{slug}` y postular devolvían 404 para toda vacante
+interna** (una restricción pensada para el portal público, de antes de que existiera el interno).
+Se corrigió para que baste con ser visible por **algún** canal —público o interno—, porque si no
+nadie podría llegar al formulario desde el portal interno.
 
 ### Módulo de Vacantes
 
@@ -172,6 +215,19 @@ Una vacante **interna** no aparece en el portal público aunque tenga una convoc
 alguien tenga el enlace, y no se puede publicar en LinkedIn. El texto del post lo arma
 `services/post_service.py`, que es también lo que usa la vista previa: así lo que se ve es lo
 que sale.
+
+### La landing pública (`/`, antes del login)
+
+`/` ya no es el Dashboard: es `PortalEmpleosView`, una página sin sesión con todas las
+convocatorias abiertas y vigentes (públicas o mixtas), para que cualquier visitante postule sin
+tener cuenta. El botón **Ingresar**, arriba a la derecha, lleva a `/login`; el home autenticado
+—lo que antes vivía en `/`— se movió a **`/dashboard`**.
+
+La trae `GET /public/vacantes` (`VacanteListaPublicaOut`): mismas reglas que
+`GET /public/vacantes/{slug}` pero para todas a la vez —activa, pública o mixta, sin vencer—, con
+el departamento resuelto (`cargo.departamento.nombre`) para agrupar y filtrar en la pantalla. El
+filtro de texto y de departamento es en el cliente: la lista nunca es tan grande como para que
+haga falta paginar o filtrar en el servidor.
 
 ### Configuración (`/configuracion`, solo `super_admin`)
 
@@ -247,18 +303,27 @@ Lo que **no se puede** por mucho que esté en el formulario:
 
 ### Archivos subidos
 
-`almacenamiento_service.py` guarda en el volumen `media_data` (sobrevive a `docker compose down`,
-**no** a `down -v`). Se valida **el tipo real por los bytes, no la extensión**, el tamaño leyendo
-a trozos, y el nombre lo genera el servidor: el del archivo subido no se usa nunca para construir
-la ruta.
+🔴 **Desde noviembre de 2026, `almacenamiento_service.py` guarda en MinIO, no en disco.** El
+volumen `media_data` sigue montado mas no se escribe nunca: sólo sirve para que
+`scripts/migrar_a_minio.py` (de un solo uso) pueda leer lo que hubiera de antes de migrar.
+Se valida **el tipo real por los bytes, no la extensión**, el tamaño leyendo a trozos, y el
+nombre lo genera el servidor: el del archivo subido no se usa nunca para construir la ruta.
 
-Dos carpetas, y la diferencia es de permisos, no de orden:
+Dos buckets, y la diferencia es de permisos, no de carpeta:
 
-- `posts/` — la imagen del post. Sale por `/api/v1/media`, **sin autenticación**, porque LinkedIn
-  y el correo tienen que poder verla y no traen el token de nadie.
-- `postulantes/` — la foto y el CV de un candidato. **Datos personales.** Salen por
-  `/api/v1/archivos/postulantes/{nombre}`, que pide sesión, y `/api/v1/media` **se niega a
-  servir esa carpeta** aunque se adivine el nombre. Hay una prueba que lo comprueba.
+- `posts` — la imagen del post. Sale por `/api/v1/media`, **sin autenticación**, porque LinkedIn
+  y el correo tienen que poder verla y no traen el token de nadie. La ruta sigue siendo
+  `/api/v1/media/posts/{nombre}` por compatibilidad con URLs ya guardadas; el backend quita el
+  prefijo `posts/` antes de pedirle el objeto a MinIO.
+- `postulantes` — la foto, el CV **y el video de respuesta** de un candidato. **Datos
+  personales.** Salen por `/api/v1/archivos/postulantes/{nombre}`, que pide sesión, y
+  `/api/v1/media` **se niega a servir ese bucket** aunque se adivine el nombre (ahora porque solo
+  entiende el prefijo `posts/`, antes porque la carpeta estaba fuera de una lista blanca). Hay
+  una prueba que lo comprueba.
+
+La consola de MinIO (solo desarrollo) está en `localhost:9001`, usuario/clave en
+`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` del `.env`. Si cambia `requirements.txt` (como con
+cualquier dependencia nueva), hay que reconstruir `backend` y `celery_worker`.
 
 ## Marca
 

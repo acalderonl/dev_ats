@@ -97,6 +97,51 @@ def test_guarda_educacion_idiomas_y_experiencia(client, unique_suffix, crear_car
     assert cuerpo["experiencia"][0]["actualmente"] is True
 
 
+def test_guarda_formacion_complementaria(client, unique_suffix, crear_cargo, crear_vacante):
+    """Cursos y certificaciones son aparte de la educación formal, no la reemplazan."""
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"])
+
+    respuesta = _postular(
+        client,
+        vacante["slug"],
+        cedula=f"16{unique_suffix[:8]}",
+        formacion_complementaria=[
+            {
+                "tipo_formacion": "Diplomado",
+                "nombre_tematica": "Gestión del Talento Humano",
+                "institucion": "PUCE",
+                "numero_horas": 120,
+                "fin_mes": 8,
+                "fin_anio": 2023,
+                "certificado_url": "/api/v1/archivos/postulantes/falso.pdf",
+            },
+            {"tipo_formacion": "Curso", "nombre_tematica": "Excel avanzado"},
+        ],
+    )
+
+    cuerpo = respuesta.json()
+    assert respuesta.status_code == 201, respuesta.text
+    assert len(cuerpo["formacion_complementaria"]) == 2
+    primera = cuerpo["formacion_complementaria"][0]
+    assert primera["tipo_formacion"] == "Diplomado"
+    assert primera["nombre_tematica"] == "Gestión del Talento Humano"
+    assert primera["numero_horas"] == 120
+    assert primera["certificado_url"] == "/api/v1/archivos/postulantes/falso.pdf"
+
+
+def test_formacion_complementaria_sin_tipo_o_nombre_se_rechaza(client, unique_suffix, crear_cargo, crear_vacante):
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"])
+
+    respuesta = _postular(
+        client,
+        vacante["slug"],
+        cedula=f"17{unique_suffix[:8]}",
+        formacion_complementaria=[{"tipo_formacion": "Curso"}],  # falta nombre_tematica
+    )
+
+    assert respuesta.status_code == 422
+
+
 def test_el_orden_de_las_listas_se_respeta(client, unique_suffix, crear_cargo, crear_vacante):
     """Un CV va de lo más reciente a lo más antiguo: reordenarlo cambiaría su lectura."""
     vacante = crear_vacante(crear_cargo(unique_suffix)["id"])

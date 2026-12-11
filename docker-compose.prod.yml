@@ -1,83 +1,146 @@
-# Despliegue en un servidor propio (Compute Engine de Google Cloud).
+# Despliegue de producción (VPS). No es un override del docker-compose.yml de
+# desarrollo —fusionar `ports`/`volumes` entre archivos es frágil entre versiones de
+# Compose—, así que este archivo define los seis servicios completos.
 #
-# Diferencias con `docker-compose.yml`, que es el de tu equipo:
+# Diferencias con el de desarrollo:
+#   - El frontend se compila entero (sin `target: compilacion`) y sirve con nginx,
+#     igual que describe `frontend/Dockerfile`.
+#   - Nadie corre con código montado por bind mount: lo que hay es la imagen ya
+#     construida, como en cualquier despliegue de verdad.
+#   - El frontend se conecta además a `web_network`, la red de Nginx Proxy Manager (el
+#     contenedor `proxy_manager` que ya corre en esta VM y es quien de verdad recibe el
+#     tráfico público de los puertos 80/443): así NPM le habla directo por su nombre de
+#     contenedor (`ats_web_frontend`, puerto 8080), sin pasar por ningún puerto del
+#     host. El 127.0.0.1:8099 que también se publica es solo para probar desde la
+#     propia VM con `curl`. Postgres, Redis, MinIO y el backend se hablan entre sí por
+#     la red interna del proyecto; no hace falta que nadie más les hable directo.
 #
-# - **Solo Caddy publica puertos.** La base de datos, la API y el frontend se hablan
-#   por la red interna de Docker y no son alcanzables desde internet. En desarrollo
-#   están expuestos para poder trastear; en un servidor eso es superficie regalada.
-# - **Sin montar el código.** La imagen lleva dentro la versión desplegada, así que lo
-#   que corre es exactamente lo que se construyó, no lo que haya en el disco.
-# - **`ENTORNO=produccion`**: el seed no crea cuentas ni cargos de demo.
-# - **`restart: always`**: si la máquina se reinicia, todo vuelve solo.
-#
-# Se usa con el fichero de variables aparte:
-#     docker compose -f docker-compose.prod.yml --env-file .env.produccion up -d --build
+# Uso:
+#   docker compose -f docker-compose.prod.yml up -d --build
 
 services:
   db:
     image: postgres:16-alpine
-    restart: always
+    container_name: ats_postgres_db
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:?falta POSTGRES_USER}
+      POSTGRES_USER: ${POSTGRES_USER:-ats_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-ats}
+      POSTGRES_DB: ${POSTGRES_DB:-ats_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB:-ats}"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ats_user} -d ${POSTGRES_DB:-ats_db}"]
+      interval: 5s
       timeout: 5s
       retries: 10
 
   backend:
     build:
       context: ./backend
-    restart: always
+      dockerfile: Dockerfile
+    container_name: ats_python_backend
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ats}
-      SECRET_KEY: ${SECRET_KEY:?falta SECRET_KEY - generala con openssl rand -base64 48}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ats_user}:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ats_db}
+      SECRET_KEY: '${SECRET_KEY:?falta SECRET_KEY - genera uno con python -c "import secrets; print(secrets.token_urlsafe(48))"}'
       ENTORNO: produccion
-      # Solo se usan si la base no tiene ningun usuario. Despues sobran.
       ADMIN_INICIAL_EMAIL: ${ADMIN_INICIAL_EMAIL:-}
       ADMIN_INICIAL_PASSWORD: ${ADMIN_INICIAL_PASSWORD:-}
-    volumes:
-      # Las imagenes de los posts. Sobrevive a `down`, no a `down -v`.
-      - media_data:/app/media
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?falta FRONTEND_ORIGIN, p.ej. https://anai.fichar.ec}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?falta MINIO_ROOT_PASSWORD}
+      MINIO_SECURE: "false"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: ats_redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: bitnamilegacy/minio:latest
+    container_name: ats_minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?falta MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ats_celery_worker
+    restart: unless-stopped
+    command: celery -A app.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ats_user}:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ats_db}
+      SECRET_KEY: '${SECRET_KEY:?falta SECRET_KEY}'
+      ENTORNO: produccion
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?falta FRONTEND_ORIGIN}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?falta MINIO_ROOT_PASSWORD}
+      MINIO_SECURE: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
 
   frontend:
     build:
       context: ./frontend
-    restart: always
+      dockerfile: Dockerfile
+      args:
+        # Ruta relativa: nginx reenvía /api/v1 al backend (ver nginx.conf.template),
+        # así la imagen no depende del dominio final.
+        VITE_API_BASE_URL: /api/v1
+    container_name: ats_web_frontend
+    restart: unless-stopped
     environment:
-      PORT: 8080
-      # nginx reenvia /api aqui. El navegador nunca habla con el backend
-      # directamente, asi que no hay CORS ni hay que publicar la API.
+      PORT: "8080"
       API_URL: http://backend:8000
+    ports:
+      # Solo para probar desde la propia VM (`curl http://127.0.0.1:8099`); lo que de
+      # verdad usa Nginx Proxy Manager es `web_network`, de abajo.
+      - "127.0.0.1:8099:8080"
+    networks:
+      - default
+      - web_network
     depends_on:
       - backend
 
-  caddy:
-    image: caddy:2-alpine
-    restart: always
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      DOMINIO: ${DOMINIO:?falta DOMINIO - el nombre al que apunta tu DNS}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # Aqui guarda los certificados. Sin este volumen los pediria otra vez en cada
-      # despliegue, y Let's Encrypt limita cuantas veces se puede pedir por semana.
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - frontend
+networks:
+  default: {}
+  # La red de Nginx Proxy Manager, ya creada por esa otra aplicación. `external: true`
+  # porque no la crea este archivo, solo se conecta a la que ya existe.
+  web_network:
+    external: true
 
 volumes:
   postgres_data:
-  media_data:
-  caddy_data:
-  caddy_config:
+  minio_data:

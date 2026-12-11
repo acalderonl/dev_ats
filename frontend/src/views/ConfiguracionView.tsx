@@ -1,17 +1,12 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Clock, Linkedin, Loader2, Plug, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, Clock, Linkedin, Loader2, Plug } from 'lucide-react'
 import { toast } from 'sonner'
 import { Card } from '@/components/common/Card'
 import { Badge } from '@/components/common/Badge'
 import { configuracionService } from '@/services/vacantesService'
 import { ApiError } from '@/lib/apiClient'
-import type {
-  CifradoSmtp,
-  ConfiguracionGeneral,
-  EstadoLinkedIn,
-  Jornada,
-  TipoDeCorreo,
-} from '@/types'
+import { MODELOS_OPENROUTER } from '@/lib/modelosOpenRouter'
+import type { CifradoSmtp, ConfiguracionGeneral, EstadoLinkedIn, TipoDeCorreo } from '@/types'
 
 function errorMessage(err: unknown): string {
   return err instanceof ApiError ? err.message : 'Ocurrió un error inesperado'
@@ -44,6 +39,42 @@ function Campo({
         placeholder={placeholder}
         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
       />
+      {ayuda && <p className="mt-1 text-xs text-slate-500">{ayuda}</p>}
+    </div>
+  )
+}
+
+/** Un `<select>`: a diferencia de `Campo`, aquí solo se puede elegir de la lista, no
+ *  escribir cualquier cosa. Para esto sirve justo cuando un valor inventado no
+ *  funcionaría (el modelo tiene que existir de verdad en el proveedor). */
+function CampoSelector({
+  etiqueta,
+  valor,
+  onChange,
+  opciones,
+  ayuda,
+}: {
+  etiqueta: string
+  valor: string
+  onChange: (v: string) => void
+  opciones: { valor: string; etiqueta: string }[]
+  ayuda?: string
+}) {
+  return (
+    <div>
+      <label className="mb-1 block text-sm font-medium text-slate-700">{etiqueta}</label>
+      <select
+        value={valor}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
+      >
+        <option value="">Usar el modelo por defecto</option>
+        {opciones.map((o) => (
+          <option key={o.valor} value={o.valor}>
+            {o.etiqueta}
+          </option>
+        ))}
+      </select>
       {ayuda && <p className="mt-1 text-xs text-slate-500">{ayuda}</p>}
     </div>
   )
@@ -106,7 +137,6 @@ function CampoSecreto({
 export function ConfiguracionView() {
   const [config, setConfig] = useState<ConfiguracionGeneral | null>(null)
   const [estadoLinkedIn, setEstadoLinkedIn] = useState<EstadoLinkedIn | null>(null)
-  const [jornadas, setJornadas] = useState<Jornada[]>([])
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
   const [tokenPegado, setTokenPegado] = useState('')
@@ -115,9 +145,14 @@ export function ConfiguracionView() {
   // Lo que el usuario escribe. Separado de `config` porque los secretos no se
   // devuelven: aquí vacío significa "no lo toques", no "bórralo".
   const [edicion, setEdicion] = useState<Record<string, string>>({})
-  const [jornadaNueva, setJornadaNueva] = useState({ nombre: '', horas: '' })
   const [probando, setProbando] = useState(false)
   const [resultadoPrueba, setResultadoPrueba] = useState<{ ok: boolean; mensaje: string } | null>(null)
+  const [saldoOpenRouter, setSaldoOpenRouter] = useState<{
+    usado: number | null
+    limite: number | null
+    restante: number | null
+  } | null>(null)
+  const [cargandoSaldo, setCargandoSaldo] = useState(false)
 
   // Sin elegir, Gmail: es lo que había antes de existir el selector, y no debe
   // cambiarle la conexión a quien ya la tenía puesta.
@@ -129,14 +164,9 @@ export function ConfiguracionView() {
       : config?.smtp_password_configurado && Boolean(config?.smtp_servidor && config?.smtp_remitente)
 
   async function recargar() {
-    const [c, e, j] = await Promise.all([
-      configuracionService.leer(),
-      configuracionService.estadoLinkedIn(),
-      configuracionService.jornadas(),
-    ])
+    const [c, e] = await Promise.all([configuracionService.leer(), configuracionService.estadoLinkedIn()])
     setConfig(c)
     setEstadoLinkedIn(e)
-    setJornadas(j)
     setEdicion({
       empresa_nombre: c.empresa_nombre ?? '',
       linkedin_client_id: c.linkedin_client_id ?? '',
@@ -149,9 +179,13 @@ export function ConfiguracionView() {
       smtp_usuario: c.smtp_usuario ?? '',
       smtp_remitente: c.smtp_remitente ?? '',
       dominios_corporativos: c.dominios_corporativos ?? '',
+      openrouter_modelo: c.openrouter_modelo ?? '',
+      anthropic_modelo: c.anthropic_modelo ?? '',
       linkedin_client_secret: '',
       gmail_password_app: '',
       smtp_password: '',
+      openrouter_api_key: '',
+      anthropic_api_key: '',
     })
   }
 
@@ -160,6 +194,22 @@ export function ConfiguracionView() {
       .catch((err) => toast.error(errorMessage(err)))
       .finally(() => setCargando(false))
   }, [])
+
+  // El saldo se consulta en vivo a OpenRouter, no se guarda: se vuelve a pedir cada
+  // vez que la clave queda configurada (al cargar la pantalla, o justo después de
+  // guardarla).
+  useEffect(() => {
+    if (!config?.openrouter_api_key_configurado) {
+      setSaldoOpenRouter(null)
+      return
+    }
+    setCargandoSaldo(true)
+    configuracionService
+      .saldoOpenRouter()
+      .then((s) => setSaldoOpenRouter(s.configurado ? s : null))
+      .catch(() => setSaldoOpenRouter(null))
+      .finally(() => setCargandoSaldo(false))
+  }, [config?.openrouter_api_key_configurado])
 
   function actualizar(clave: string, valor: string) {
     setEdicion((e) => ({ ...e, [clave]: valor }))
@@ -170,7 +220,13 @@ export function ConfiguracionView() {
     try {
       // Los secretos vacíos no se mandan: mandarlos los borraría.
       const payload = { ...edicion }
-      for (const clave of ['linkedin_client_secret', 'gmail_password_app', 'smtp_password']) {
+      for (const clave of [
+        'linkedin_client_secret',
+        'gmail_password_app',
+        'smtp_password',
+        'openrouter_api_key',
+        'anthropic_api_key',
+      ]) {
         if (!payload[clave]) delete payload[clave]
       }
       await configuracionService.guardar(payload)
@@ -230,27 +286,6 @@ export function ConfiguracionView() {
       await configuracionService.desconectarLinkedIn()
       await recargar()
       toast.success('Cuenta de LinkedIn desconectada')
-    } catch (err) {
-      toast.error(errorMessage(err))
-    }
-  }
-
-  async function crearJornada() {
-    if (!jornadaNueva.nombre.trim() || !jornadaNueva.horas) return
-    try {
-      await configuracionService.crearJornada(jornadaNueva)
-      setJornadas(await configuracionService.jornadas())
-      setJornadaNueva({ nombre: '', horas: '' })
-      toast.success('Jornada creada')
-    } catch (err) {
-      toast.error(errorMessage(err))
-    }
-  }
-
-  async function eliminarJornada(id: number) {
-    try {
-      await configuracionService.eliminarJornada(id)
-      setJornadas(await configuracionService.jornadas())
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -616,54 +651,86 @@ export function ConfiguracionView() {
       </Card>
 
       <Card className="p-5 sm:p-6">
-        <h2 className="mb-1 text-sm font-semibold text-slate-800">Jornadas laborales</h2>
-        <p className="mb-4 text-xs text-slate-500">
-          Alimentan el selector de horario de la vacante. La hora de salida se calcula con estas horas.
-        </p>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-800">Lectura automática del CV</h2>
+          {config.openrouter_api_key_configurado || config.anthropic_api_key_configurado ? (
+            <Badge tone="green">Configurado</Badge>
+          ) : (
+            <Badge tone="slate">Sin configurar</Badge>
+          )}
+        </div>
 
-        <div className="space-y-2">
-          {jornadas.map((j) => (
-            <div
-              key={j.id}
-              className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2"
-            >
-              <span className="text-sm text-slate-700">{j.nombre}</span>
-              <div className="flex items-center gap-3">
-                <span className="text-xs text-slate-500">{Number(j.horas)} h</span>
-                <button
-                  onClick={() => eliminarJornada(j.id)}
-                  className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                  title="Eliminar"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+        <div className="mb-4 space-y-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+          <p>
+            Sin ninguna de las dos claves de abajo, el formulario de postulación solo saca unos
+            pocos datos del CV con expresiones regulares (nombre, correo, cédula, teléfono) y pide
+            completar el resto a mano.
+          </p>
+          <p>
+            Con una clave puesta, lee el documento entero: educación, idiomas y experiencia
+            incluidos. Se prueba primero <strong>OpenRouter</strong>; si no está configurado, o si
+            falla, se usa <strong>Claude directo</strong> como respaldo.
+          </p>
+        </div>
+
+        <div className="space-y-4">
+          <CampoSecreto
+            etiqueta="Clave de OpenRouter"
+            valor={edicion.openrouter_api_key ?? ''}
+            onChange={(v) => actualizar('openrouter_api_key', v)}
+            configurado={config.openrouter_api_key_configurado}
+            pista={config.openrouter_api_key_pista}
+            ayuda="De openrouter.ai, sección Keys. Es el proveedor que se prueba primero."
+          />
+          {config.openrouter_api_key_configurado && (
+            <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              {cargandoSaldo ? (
+                <span className="flex items-center gap-1.5 text-slate-400">
+                  <Loader2 size={12} className="animate-spin" /> Consultando saldo de OpenRouter...
+                </span>
+              ) : saldoOpenRouter ? (
+                <span>
+                  Gastado en OpenRouter: <strong>${saldoOpenRouter.usado?.toFixed(2) ?? '—'}</strong>
+                  {saldoOpenRouter.restante !== null ? (
+                    <>
+                      {' '}
+                      · Disponible: <strong>${saldoOpenRouter.restante.toFixed(2)}</strong> de $
+                      {saldoOpenRouter.limite?.toFixed(2)}
+                    </>
+                  ) : (
+                    <> · Sin límite puesto en la clave (paga por consumo)</>
+                  )}
+                </span>
+              ) : (
+                <span className="text-slate-400">No se pudo consultar el saldo de OpenRouter ahora mismo.</span>
+              )}
             </div>
-          ))}
-
-          <div className="flex gap-2">
-            <input
-              value={jornadaNueva.nombre}
-              onChange={(e) => setJornadaNueva((j) => ({ ...j, nombre: e.target.value }))}
-              placeholder="Nombre (ej. Jornada de 6 horas)"
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
+          )}
+          <CampoSelector
+            etiqueta="Modelo de OpenRouter"
+            valor={edicion.openrouter_modelo ?? ''}
+            onChange={(v) => actualizar('openrouter_modelo', v)}
+            opciones={MODELOS_OPENROUTER}
+            ayuda="Solo se ofrecen los que aceptan imágenes (visión): la lectura manda el CV como foto de cada página."
+          />
+          <div className="border-t border-slate-100 pt-4">
+            <CampoSecreto
+              etiqueta="Clave de Claude (respaldo)"
+              valor={edicion.anthropic_api_key ?? ''}
+              onChange={(v) => actualizar('anthropic_api_key', v)}
+              configurado={config.anthropic_api_key_configurado}
+              pista={config.anthropic_api_key_pista}
+              ayuda="De console.anthropic.com. Opcional: solo se usa si OpenRouter no está configurado o falla."
             />
-            <input
-              type="number"
-              step="0.5"
-              min="0.5"
-              max="24"
-              value={jornadaNueva.horas}
-              onChange={(e) => setJornadaNueva((j) => ({ ...j, horas: e.target.value }))}
-              placeholder="Horas"
-              className="w-24 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-            />
-            <button
-              onClick={crearJornada}
-              className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 text-sm text-slate-600 hover:bg-slate-50"
-            >
-              <Plus size={15} />
-            </button>
+            <div className="mt-4">
+              <Campo
+                etiqueta="Modelo de Claude"
+                valor={edicion.anthropic_modelo ?? ''}
+                onChange={(v) => actualizar('anthropic_modelo', v)}
+                placeholder="claude-opus-5-5"
+                ayuda="Déjalo vacío para usar el modelo por defecto."
+              />
+            </div>
           </div>
         </div>
       </Card>

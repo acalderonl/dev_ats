@@ -11,7 +11,7 @@ La clave primaria incluye el id del catálogo, así que la base impide elegir do
 mismo nivel, título o área dentro de un mismo cargo.
 """
 
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import Boolean, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -24,6 +24,9 @@ class CargoNivelEducacion(Base):
     nivel_id: Mapped[int] = mapped_column(Integer, ForeignKey("niveles_educacion.id"), primary_key=True)
     # 'completa' o 'en_curso': cada nivel exigido lleva el suyo.
     estado: Mapped[str] = mapped_column(String(20), nullable=False, default="completa")
+    # Si está activo, el formulario público exige subir el documento que respalda este
+    # nivel (un solo campo por vacante, no uno por nivel: ver `public.py:postular`).
+    requiere_documento: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     orden: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     cargo: Mapped["Cargo"] = relationship(back_populates="niveles_educacion")  # noqa: F821

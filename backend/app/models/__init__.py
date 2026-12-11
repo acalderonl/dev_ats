@@ -9,7 +9,7 @@ from app.models.catalogos_educacion import AreaAcademica, NivelEducacion, Titulo
 from app.models.cargo import Cargo
 from app.models.cargo_educacion import CargoAreaAcademica, CargoNivelEducacion, CargoTitulo
 from app.models.competencia import CargoCompetencia, Competencia
-from app.models.pregunta_filtro import PreguntaFiltro
+from app.models.pregunta_filtro import CargoPreguntaFiltro, PreguntaFiltro
 from app.models.tipo_contrato import TipoContrato
 from app.models.jornada import Jornada
 from app.models.configuracion import Configuracion
@@ -19,10 +19,13 @@ from app.models.postulante import Postulante
 from app.models.postulante_perfil import (
     PostulanteEducacion,
     PostulanteExperiencia,
+    PostulanteFormacionComplementaria,
     PostulanteIdioma,
 )
 from app.models.postulacion import Postulacion
 from app.models.evaluacion import Evaluacion
+from app.models.verificacion import VerificacionPostulante
+from app.models.importacion import ImportacionArchivo, ImportacionMasiva
 
 __all__ = [
     "Base",
@@ -44,6 +47,7 @@ __all__ = [
     "Competencia",
     "CargoCompetencia",
     "PreguntaFiltro",
+    "CargoPreguntaFiltro",
     "TipoContrato",
     "Jornada",
     "Configuracion",
@@ -54,6 +58,10 @@ __all__ = [
     "PostulanteEducacion",
     "PostulanteIdioma",
     "PostulanteExperiencia",
+    "PostulanteFormacionComplementaria",
     "Postulacion",
     "Evaluacion",
+    "VerificacionPostulante",
+    "ImportacionMasiva",
+    "ImportacionArchivo",
 ]

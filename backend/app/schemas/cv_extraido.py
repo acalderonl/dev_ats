@@ -59,6 +59,24 @@ class ExperienciaExtraida(BaseModel):
     descripcion: str | None = Field(default=None, description="Funciones y logros, resumidos del CV")
 
 
+class FormacionComplementaria(BaseModel):
+    """Un curso, capacitación, taller, diplomado u otra formación adicional.
+
+    No es educación formal (eso es `EducacionExtraida`, títulos reglados): es lo de
+    al lado, en el paso 3 del formulario. `certificado_url` no lo rellena el lector
+    de CV —es un adjunto que sube la persona a mano—, por eso no está en las reglas
+    del prompt de extracción.
+    """
+
+    tipo_formacion: str = Field(description="Diplomado, Curso, Capacitación, Taller, Seminario, Certificación u Otro")
+    nombre_tematica: str = Field(description="Nombre o temática de la formación")
+    institucion: str | None = Field(default=None, description="Quién la impartió")
+    numero_horas: int | None = None
+    fin_mes: int | None = Field(default=None, ge=MES_MINIMO, le=MES_MAXIMO)
+    fin_anio: int | None = Field(default=None, ge=ANIO_MINIMO, le=ANIO_MAXIMO)
+    certificado_url: str | None = None
+
+
 class RedSocial(BaseModel):
     red: str
     url: str
@@ -91,6 +109,7 @@ class CvExtraido(BaseModel):
     educacion: list[EducacionExtraida] = []
     idiomas: list[IdiomaExtraido] = []
     experiencia: list[ExperienciaExtraida] = []
+    formacion_complementaria: list[FormacionComplementaria] = []
 
 
 class CvExtraidoOut(CvExtraido):
@@ -104,3 +123,12 @@ class CvExtraidoOut(CvExtraido):
     # Dónde quedó guardado el archivo subido. Hasta ahora el CV se leía y se tiraba:
     # quedaba lo que la extracción hubiera entendido y nada con qué contrastarlo.
     cv_documento_url: str | None = None
+    # La foto de perfil que traía el PDF, si se encontró una (ver
+    # `cv_parser_service.extraer_foto_de_pdf`). No van en `CvExtraido`: ese esquema se
+    # le impone al modelo de IA, y pedirle una URL de foto sería invitarlo a
+    # inventarse una.
+    foto_url: str | None = None
+    # La misma foto, como `data:` URI: el formulario la enseña con esto en vez de
+    # pedir `foto_url` —que es una ruta privada, no se abre sin sesión— y así se
+    # evita el viaje de ida y vuelta, igual que con la que sube la propia persona.
+    foto_preview: str | None = None

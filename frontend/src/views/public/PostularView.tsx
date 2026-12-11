@@ -8,8 +8,8 @@
  * persona o la rellenó la extracción sin que nadie la mirara.
  */
 
-import { useEffect, useRef, useState } from 'react'
-import { Navigate, useParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -28,9 +28,11 @@ import type {
   CvExtraido,
   EducacionItem,
   ExperienciaItem,
+  FormacionComplementariaItem,
   IdiomaItem,
   RedSocial,
   VacantePublica,
+  VideoRespuestaItem,
 } from '@/types'
 import {
   AREAS_DE_ESTUDIO_SUGERIDAS,
@@ -46,6 +48,7 @@ import {
   PAISES_SUGERIDOS,
   PROVINCIAS_DE_ECUADOR,
   TIPOS_DE_DOCUMENTO,
+  TIPOS_DE_FORMACION,
   TIPOS_DE_TELEFONO,
   anios,
 } from '@/lib/catalogosDelFormulario'
@@ -54,20 +57,17 @@ import {
   BotonAnadir,
   Casilla,
   MesYAnio,
+  PreguntaDeFiltro,
   Seccion,
   Selector,
   Sugerido,
   Tarjeta,
   Texto,
 } from './campos'
+import { GrabadorDeVideo } from './GrabadorDeVideo'
+import { PoliticaPrivacidadModal } from './PoliticaPrivacidadModal'
 
-type Paso = 'cv' | 'personales' | 'adicional' | 'listo'
-
-const PASOS: { clave: Paso; titulo: string }[] = [
-  { clave: 'cv', titulo: 'Importa tu CV' },
-  { clave: 'personales', titulo: 'Datos personales' },
-  { clave: 'adicional', titulo: 'Información adicional' },
-]
+type Paso = 'cv' | 'personales' | 'adicional' | 'video' | 'listo'
 
 interface Ficha {
   foto_url: string | null
@@ -90,7 +90,11 @@ interface Ficha {
   nacimientoAnio: string
 
   educacion: EducacionItem[]
+  // Obligatorio solo si la vacante exige algún nivel de educación con
+  // `requiere_documento` (ver `requiereDocumentoEducacion` más abajo).
+  documento_nivel_educacion_url: string | null
   estudios_secundarios_completos: boolean | null
+  formacion_complementaria: FormacionComplementariaItem[]
   idiomas: IdiomaItem[]
   experiencia: ExperienciaItem[]
   linkedin_url: string
@@ -120,7 +124,9 @@ const FICHA_VACIA: Ficha = {
   nacimientoMes: '',
   nacimientoAnio: '',
   educacion: [],
+  documento_nivel_educacion_url: null,
   estudios_secundarios_completos: null,
+  formacion_complementaria: [],
   idiomas: [],
   experiencia: [],
   linkedin_url: '',
@@ -143,6 +149,16 @@ const EDUCACION_VACIA: EducacionItem = {
   fin_mes: null,
   fin_anio: null,
   descripcion: null,
+}
+
+const FORMACION_COMPLEMENTARIA_VACIA: FormacionComplementariaItem = {
+  tipo_formacion: '',
+  nombre_tematica: '',
+  institucion: null,
+  numero_horas: null,
+  fin_mes: null,
+  fin_anio: null,
+  certificado_url: null,
 }
 
 const IDIOMA_VACIO: IdiomaItem = { idioma: '', nivel_escrito: null, nivel_oral: null }
@@ -175,6 +191,10 @@ const ANIOS_DE_NACIMIENTO = anios(1940, 0)
 
 export function PostularView() {
   const { slug } = useParams<{ slug: string }>()
+  const [searchParams] = useSearchParams()
+  // Lo pone el portal interno en su propio enlace (ver `TarjetaDeVacante`): sin esto,
+  // una vacante "mixta" no sabría si quien llegó pasó por esa valla o por la pública.
+  const canal = searchParams.get('canal') === 'interno' ? 'interno' : undefined
   const [vacante, setVacante] = useState<VacantePublica | null>(null)
   const [expirada, setExpirada] = useState(false)
   const [noEncontrada, setNoEncontrada] = useState(false)
@@ -190,6 +210,32 @@ export function PostularView() {
   const [avisoDeLectura, setAvisoDeLectura] = useState<string | null>(null)
   const [nombreDelCv, setNombreDelCv] = useState<string | null>(null)
   const [origenDatos, setOrigenDatos] = useState<'manual' | 'cv'>('manual')
+  const [mostrarPolitica, setMostrarPolitica] = useState(false)
+
+  // Paso 4, solo vacantes internas con preguntas de video configuradas: una fila por
+  // pregunta, lista desde que carga la vacante para que `GrabadorDeVideo` tenga dónde
+  // escribir su resultado.
+  const [videoRespuestas, setVideoRespuestas] = useState<VideoRespuestaItem[]>([])
+
+  useEffect(() => {
+    if (vacante) {
+      setVideoRespuestas(
+        vacante.preguntas_video.map((pregunta) => ({ pregunta, video_url: null, omitida: false }))
+      )
+    }
+  }, [vacante])
+
+  const tieneVideo = Boolean(vacante?.visible_interna && vacante.preguntas_video.length > 0)
+
+  const pasos = useMemo(() => {
+    const base: { clave: Paso; titulo: string }[] = [
+      { clave: 'cv', titulo: 'Importa tu CV' },
+      { clave: 'personales', titulo: 'Datos personales' },
+      { clave: 'adicional', titulo: 'Información adicional' },
+    ]
+    if (tieneVideo) base.push({ clave: 'video', titulo: 'Videorespuesta' })
+    return base
+  }, [tieneVideo])
 
   // La foto se enseña desde el archivo que la persona acaba de elegir: la URL que
   // devuelve el servidor es privada y no se abre sin sesión, y así tampoco se espera
@@ -200,7 +246,7 @@ export function PostularView() {
   useEffect(() => {
     if (!slug) return
     publicService
-      .getVacante(slug)
+      .getVacante(slug, canal)
       .then(setVacante)
       .catch((err) => {
         if (err instanceof ApiError && err.status === 410) setExpirada(true)
@@ -208,7 +254,7 @@ export function PostularView() {
         else toast.error(errorMessage(err))
       })
       .finally(() => setCargandoVacante(false))
-  }, [slug])
+  }, [slug, canal])
 
   // Una URL de objeto ocupa memoria hasta que se revoca; sin esto, cambiar de foto
   // varias veces las va dejando colgadas.
@@ -223,7 +269,9 @@ export function PostularView() {
     setErrores((e) => (e[campo as string] ? { ...e, [campo as string]: '' } : e))
   }
 
-  function cambiarFila<T>(campo: 'educacion' | 'idiomas' | 'experiencia', indice: number, parcial: Partial<T>) {
+  type CampoDeLista = 'educacion' | 'idiomas' | 'experiencia' | 'formacion_complementaria'
+
+  function cambiarFila<T>(campo: CampoDeLista, indice: number, parcial: Partial<T>) {
     setFicha((f) => {
       const lista = [...(f[campo] as unknown as T[])]
       lista[indice] = { ...lista[indice], ...parcial }
@@ -231,8 +279,41 @@ export function PostularView() {
     })
   }
 
-  function quitarFila(campo: 'educacion' | 'idiomas' | 'experiencia' | 'otras_redes', indice: number) {
+  function quitarFila(campo: CampoDeLista | 'otras_redes', indice: number) {
     setFicha((f) => ({ ...f, [campo]: (f[campo] as unknown[]).filter((_, i) => i !== indice) }))
+  }
+
+  // El certificado de una formación complementaria se sube al elegirlo, no al enviar
+  // el formulario entero: así se ve si falló antes de llegar al final de tres pasos.
+  const [subiendoCertificado, setSubiendoCertificado] = useState<number | null>(null)
+
+  async function subirCertificado(indice: number, archivo: File) {
+    setSubiendoCertificado(indice)
+    try {
+      const { url } = await publicService.subirAdjunto(archivo)
+      cambiarFila<FormacionComplementariaItem>('formacion_complementaria', indice, { certificado_url: url })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setSubiendoCertificado(null)
+    }
+  }
+
+  // El documento que respalda el nivel de educación exigido por la vacante (un solo
+  // campo, no uno por fila de educación: ver el switch del cargo en Configuración).
+  const requiereDocumentoEducacion = vacante?.niveles_educacion.some((n) => n.requiere_documento) ?? false
+  const [subiendoDocumentoEducacion, setSubiendoDocumentoEducacion] = useState(false)
+
+  async function subirDocumentoEducacion(archivo: File) {
+    setSubiendoDocumentoEducacion(true)
+    try {
+      const { url } = await publicService.subirAdjunto(archivo)
+      cambiar('documento_nivel_educacion_url', url)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setSubiendoDocumentoEducacion(false)
+    }
   }
 
   // ------------------------------------------------------------- Paso 1: el CV
@@ -265,7 +346,11 @@ export function PostularView() {
       educacion: datos.educacion.length ? datos.educacion : f.educacion,
       idiomas: datos.idiomas.length ? datos.idiomas : f.idiomas,
       experiencia: datos.experiencia.length ? datos.experiencia : f.experiencia,
+      formacion_complementaria: datos.formacion_complementaria.length
+        ? datos.formacion_complementaria
+        : f.formacion_complementaria,
       cv_documento_url: datos.cv_documento_url ?? f.cv_documento_url,
+      foto_url: datos.foto_url ?? f.foto_url,
     }))
   }
 
@@ -276,10 +361,19 @@ export function PostularView() {
     try {
       const datos = await publicService.leerCv(archivo)
       volcarCv(datos)
+      if (datos.foto_preview) {
+        if (previaAnterior.current) URL.revokeObjectURL(previaAnterior.current)
+        previaAnterior.current = null
+        setFotoPreview(datos.foto_preview)
+      }
       setNombreDelCv(archivo.name)
       setAvisoDeLectura(datos.aviso)
       setOrigenDatos('cv')
-      toast.success(`Se leyeron ${datos.campos_encontrados} datos. Revísalos antes de enviar.`)
+      toast.success(
+        datos.foto_preview
+          ? `Se leyeron ${datos.campos_encontrados} datos y tu foto. Revísalos antes de enviar.`
+          : `Se leyeron ${datos.campos_encontrados} datos. Revísalos antes de enviar.`
+      )
       setPaso('personales')
     } catch (err) {
       toast.error(errorMessage(err))
@@ -365,6 +459,11 @@ export function PostularView() {
       toast.error('Debes aceptar la política de privacidad para enviar tu postulación.')
       return
     }
+    if (requiereDocumentoEducacion && !ficha.documento_nivel_educacion_url) {
+      toast.error('Esta vacante exige subir el documento que respalda tu nivel de educación.')
+      setPaso('adicional')
+      return
+    }
     setEnviando(true)
     try {
       await publicService.postular(slug, {
@@ -390,8 +489,11 @@ export function PostularView() {
         cv_documento_url: ficha.cv_documento_url,
         edad: edadCumplida(),
         educacion: ficha.educacion,
+        documento_nivel_educacion_url: ficha.documento_nivel_educacion_url,
         idiomas: ficha.idiomas.filter((i) => i.idioma.trim()),
         experiencia: ficha.experiencia,
+        formacion_complementaria: ficha.formacion_complementaria.filter((f) => f.tipo_formacion && f.nombre_tematica),
+        video_respuestas: tieneVideo ? videoRespuestas : [],
         respuestas_filtro: respuestas,
         origen: 'Directo',
         origen_datos: origenDatos,
@@ -429,6 +531,14 @@ export function PostularView() {
     <div className="min-h-screen bg-slate-50 px-4 py-8 sm:py-12">
       <div className="mx-auto max-w-4xl">
         <header className="mb-6 text-center">
+          {paso === 'cv' && (
+            <Link
+              to={`/vacantes/${slug}`}
+              className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-slate-600"
+            >
+              <ArrowLeft size={15} /> Volver a la vacante
+            </Link>
+          )}
           <img src="/escudo-anai.svg" alt="Escudo de la ANAI" className="mx-auto mb-3 h-16 w-auto" />
           <p className="mb-3 text-xs font-medium uppercase tracking-wider text-escudo">
             Academia Naval Almirante Illingworth
@@ -441,9 +551,9 @@ export function PostularView() {
 
         {paso !== 'listo' && (
           <nav className="mb-6 flex items-center justify-center gap-3 text-xs sm:gap-6">
-            {PASOS.map((p, i) => {
+            {pasos.map((p, i) => {
               const activo = p.clave === paso
-              const hecho = PASOS.findIndex((x) => x.clave === paso) > i
+              const hecho = pasos.findIndex((x) => x.clave === paso) > i
               return (
                 <div key={p.clave} className="flex items-center gap-2">
                   <span
@@ -468,10 +578,9 @@ export function PostularView() {
           {paso === 'cv' && (
             <div className="space-y-4">
               <h2 className="text-sm font-semibold text-slate-800">Importa tu CV</h2>
-              <p className="text-sm text-slate-500">{vacante.descripcion}</p>
               <p className="text-sm text-slate-500">
-                Subimos tu hoja de vida y rellenamos el formulario con lo que diga. Después lo revisas:
-                lo que se lea mal se corrige a mano.
+                El sistema completará el formulario con los datos que identifique en tu hoja de vida.
+                Antes de enviar tu postulación, revisa la información y corrige o completa lo necesario.
               </p>
               <label
                 className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-10 text-center transition-colors ${
@@ -739,6 +848,52 @@ export function PostularView() {
           {paso === 'adicional' && (
             <div className="space-y-8">
               <Seccion titulo="Educación" descripcion="Añade cada título por separado.">
+                {requiereDocumentoEducacion && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                    <p className="mb-2 text-sm font-medium text-amber-900">
+                      Esta vacante exige subir el documento que respalda tu nivel de educación *
+                    </p>
+                    {ficha.documento_nivel_educacion_url ? (
+                      <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+                        <FileCheck2 size={16} className="shrink-0" />
+                        Archivo adjuntado
+                        <label className="ml-auto cursor-pointer text-xs font-medium text-brand-600 hover:underline">
+                          Cambiar
+                          <input
+                            type="file"
+                            accept=".pdf,.docx,.jpg,.jpeg,.png"
+                            className="hidden"
+                            onChange={(e) => {
+                              const archivo = e.target.files?.[0]
+                              if (archivo) subirDocumentoEducacion(archivo)
+                              e.target.value = ''
+                            }}
+                          />
+                        </label>
+                      </div>
+                    ) : (
+                      <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-amber-300 bg-white py-3 text-sm text-slate-500 hover:border-brand-400 hover:text-brand-600">
+                        {subiendoDocumentoEducacion ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <UploadCloud size={16} />
+                        )}
+                        {subiendoDocumentoEducacion ? 'Subiendo...' : 'PDF, DOCX, JPG o PNG'}
+                        <input
+                          type="file"
+                          accept=".pdf,.docx,.jpg,.jpeg,.png"
+                          className="hidden"
+                          disabled={subiendoDocumentoEducacion}
+                          onChange={(e) => {
+                            const archivo = e.target.files?.[0]
+                            if (archivo) subirDocumentoEducacion(archivo)
+                            e.target.value = ''
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
                 {ficha.educacion.map((e, i) => (
                   <Tarjeta key={i} onEliminar={() => quitarFila('educacion', i)}>
                     <div className="grid gap-4 sm:grid-cols-3">
@@ -842,6 +997,121 @@ export function PostularView() {
                     ))}
                   </div>
                 </div>
+              </Seccion>
+
+              <Seccion
+                titulo="Formación complementaria"
+                descripcion="Cursos, capacitaciones, talleres, diplomados u otra formación adicional."
+              >
+                {ficha.formacion_complementaria.map((f, i) => (
+                  <Tarjeta key={i} onEliminar={() => quitarFila('formacion_complementaria', i)}>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Selector
+                        etiqueta="Tipo de formación"
+                        obligatorio
+                        valor={f.tipo_formacion}
+                        onChange={(v) =>
+                          cambiarFila<FormacionComplementariaItem>('formacion_complementaria', i, {
+                            tipo_formacion: v,
+                          })
+                        }
+                        opciones={TIPOS_DE_FORMACION}
+                      />
+                      <Texto
+                        etiqueta="Nombre o temática de la formación"
+                        obligatorio
+                        valor={f.nombre_tematica}
+                        onChange={(v) =>
+                          cambiarFila<FormacionComplementariaItem>('formacion_complementaria', i, {
+                            nombre_tematica: v,
+                          })
+                        }
+                      />
+                      <Texto
+                        etiqueta="Institución que impartió la formación"
+                        valor={t(f.institucion)}
+                        onChange={(v) =>
+                          cambiarFila<FormacionComplementariaItem>('formacion_complementaria', i, {
+                            institucion: v || null,
+                          })
+                        }
+                      />
+                      <Texto
+                        etiqueta="Número de horas"
+                        tipo="number"
+                        valor={f.numero_horas === null ? '' : String(f.numero_horas)}
+                        onChange={(v) =>
+                          cambiarFila<FormacionComplementariaItem>('formacion_complementaria', i, {
+                            numero_horas: v ? Number(v) : null,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <MesYAnio
+                        etiqueta="Fecha de finalización"
+                        mes={f.fin_mes}
+                        anio={f.fin_anio}
+                        onChange={(mes, anio) =>
+                          cambiarFila<FormacionComplementariaItem>('formacion_complementaria', i, {
+                            fin_mes: mes,
+                            fin_anio: anio,
+                          })
+                        }
+                      />
+                      <div>
+                        <p className="mb-1 text-sm font-medium text-slate-700">Certificado o respaldo</p>
+                        {f.certificado_url ? (
+                          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+                            <FileCheck2 size={16} className="shrink-0" />
+                            Archivo adjuntado
+                            <label className="ml-auto cursor-pointer text-xs font-medium text-brand-600 hover:underline">
+                              Cambiar
+                              <input
+                                type="file"
+                                accept=".pdf,.docx,.jpg,.jpeg,.png"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const archivo = e.target.files?.[0]
+                                  if (archivo) subirCertificado(i, archivo)
+                                  e.target.value = ''
+                                }}
+                              />
+                            </label>
+                          </div>
+                        ) : (
+                          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500 hover:border-brand-400 hover:text-brand-600">
+                            {subiendoCertificado === i ? (
+                              <Loader2 size={16} className="animate-spin" />
+                            ) : (
+                              <UploadCloud size={16} />
+                            )}
+                            {subiendoCertificado === i ? 'Subiendo...' : 'Adjuntar archivo'}
+                            <input
+                              type="file"
+                              accept=".pdf,.docx,.jpg,.jpeg,.png"
+                              className="hidden"
+                              onChange={(e) => {
+                                const archivo = e.target.files?.[0]
+                                if (archivo) subirCertificado(i, archivo)
+                                e.target.value = ''
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  </Tarjeta>
+                ))}
+                <BotonAnadir
+                  texto="Añadir otra formación"
+                  onClick={() =>
+                    cambiar('formacion_complementaria', [
+                      ...ficha.formacion_complementaria,
+                      { ...FORMACION_COMPLEMENTARIA_VACIA },
+                    ])
+                  }
+                />
               </Seccion>
 
               <Seccion titulo="Idiomas">
@@ -1021,32 +1291,96 @@ export function PostularView() {
               {vacante.preguntas_filtro.length > 0 && (
                 <Seccion titulo="Preguntas de la vacante">
                   {vacante.preguntas_filtro.map((p) => (
-                    <div key={p.id}>
-                      <p className="mb-1 block text-sm font-medium text-slate-700">{p.pregunta}</p>
-                      {p.opciones && p.opciones.length > 0 ? (
-                        <select
-                          value={respuestas[p.id] ?? ''}
-                          onChange={(e) => setRespuestas((r) => ({ ...r, [p.id]: e.target.value }))}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                        >
-                          <option value="">Seleccione una opción</option>
-                          {p.opciones.map((o) => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          value={respuestas[p.id] ?? ''}
-                          onChange={(e) => setRespuestas((r) => ({ ...r, [p.id]: e.target.value }))}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                        />
-                      )}
-                    </div>
+                    <PreguntaDeFiltro
+                      key={p.id}
+                      pregunta={p}
+                      valor={respuestas[p.id] ?? ''}
+                      onChange={(v) => setRespuestas((r) => ({ ...r, [p.id]: v }))}
+                    />
                   ))}
                 </Seccion>
               )}
+
+              {tieneVideo ? (
+                <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+                  <button
+                    onClick={() => setPaso('personales')}
+                    className="flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700"
+                  >
+                    <ArrowLeft size={15} /> Anterior
+                  </button>
+                  <button
+                    onClick={() => setPaso('video')}
+                    className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
+                  >
+                    Continuar <ArrowRight size={15} />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="border-t border-slate-100 pt-4">
+                    <Casilla
+                      valor={ficha.acepta_privacidad}
+                      onChange={(v) => cambiar('acepta_privacidad', v)}
+                      etiqueta={
+                        <>
+                          He leído y acepto la{' '}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setMostrarPolitica(true)
+                            }}
+                            className="text-brand-600 underline hover:text-brand-700"
+                          >
+                            política de privacidad
+                          </button>
+                          <span className="ml-0.5 text-red-500">*</span>
+                        </>
+                      }
+                    />
+                    {!ficha.acepta_privacidad && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Sin esto no podemos guardar tus datos ni tenerte en cuenta para la vacante.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+                    <button
+                      onClick={() => setPaso('personales')}
+                      className="flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700"
+                    >
+                      <ArrowLeft size={15} /> Anterior
+                    </button>
+                    <button
+                      onClick={enviar}
+                      disabled={enviando || !ficha.acepta_privacidad}
+                      className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+                    >
+                      {enviando && <Loader2 size={15} className="animate-spin" />}
+                      Enviar postulación
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {paso === 'video' && (
+            <div className="space-y-6">
+              <div className="rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
+                <p>
+                  Dispones de 60 segundos en total para responder las preguntas. Tus respuestas ayudarán
+                  al comité de selección a conocer mejor tu perfil.
+                </p>
+              </div>
+
+              <GrabadorDeVideo
+                preguntas={vacante.preguntas_video}
+                valores={videoRespuestas}
+                onChange={setVideoRespuestas}
+              />
 
               <div className="border-t border-slate-100 pt-4">
                 <Casilla
@@ -1054,7 +1388,17 @@ export function PostularView() {
                   onChange={(v) => cambiar('acepta_privacidad', v)}
                   etiqueta={
                     <>
-                      He leído y acepto la política de privacidad
+                      He leído y acepto la{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setMostrarPolitica(true)
+                        }}
+                        className="text-brand-600 underline hover:text-brand-700"
+                      >
+                        política de privacidad
+                      </button>
                       <span className="ml-0.5 text-red-500">*</span>
                     </>
                   }
@@ -1068,7 +1412,7 @@ export function PostularView() {
 
               <div className="flex items-center justify-between border-t border-slate-100 pt-4">
                 <button
-                  onClick={() => setPaso('personales')}
+                  onClick={() => setPaso('adicional')}
                   className="flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700"
                 >
                   <ArrowLeft size={15} /> Anterior
@@ -1088,15 +1432,21 @@ export function PostularView() {
           {paso === 'listo' && (
             <div className="space-y-3 py-6 text-center">
               <CheckCircle2 className="mx-auto text-green-600" size={40} />
-              <h2 className="text-base font-semibold text-slate-900">Postulación enviada</h2>
+              <h2 className="text-base font-semibold text-slate-900">Postulación recibida</h2>
               <p className="text-sm text-slate-500">
-                Recibimos tus datos para <strong>{vacante.titulo}</strong>. Si tu perfil encaja, te
-                escribiremos a {ficha.email}.
+                Gracias por postularte al cargo de <strong>{vacante.titulo}</strong> en la Academia Naval
+                Almirante Illingworth.
+              </p>
+              <p className="text-sm text-slate-500">
+                Si avanzas a la siguiente etapa del proceso de selección, te contactaremos al correo{' '}
+                <strong>{ficha.email}</strong>.
               </p>
             </div>
           )}
         </div>
       </div>
+
+      <PoliticaPrivacidadModal open={mostrarPolitica} onClose={() => setMostrarPolitica(false)} />
     </div>
   )
 }

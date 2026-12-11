@@ -382,14 +382,25 @@ def test_crear_cargo_con_clasificacion(client, reclutador_headers, unique_suffix
 def test_crear_cargo_y_pregunta_filtro(client, reclutador_headers, unique_suffix, crear_cargo):
     cargo = crear_cargo(unique_suffix)
 
-    pregunta_response = client.post(
-        f"/api/v1/cargos/{cargo['id']}/preguntas-filtro",
+    # Primero se crea (o reutiliza) en el catálogo compartido...
+    catalogo_response = client.post(
+        "/api/v1/preguntas-filtro",
         json={
-            "pregunta": "¿Disponibilidad inmediata?",
+            "pregunta": f"¿Disponibilidad inmediata? {unique_suffix}",
             "tipo_respuesta": "booleano",
+            "categoria": "Aptitud",
             "es_eliminatoria": True,
             "respuesta_correcta": "Sí",
         },
+        headers=reclutador_headers,
+    )
+    assert catalogo_response.status_code == 201, catalogo_response.text
+    pregunta_filtro_id = catalogo_response.json()["id"]
+
+    # ...y luego se ata al cargo.
+    pregunta_response = client.post(
+        f"/api/v1/cargos/{cargo['id']}/preguntas-filtro",
+        json={"pregunta_filtro_id": pregunta_filtro_id},
         headers=reclutador_headers,
     )
     assert pregunta_response.status_code == 201, pregunta_response.text

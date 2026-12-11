@@ -20,4 +20,5 @@ def test_contacto_aparece_tras_postular(client, reclutador_headers, unique_suffi
     assert any(c["cedula"] == cedula for c in contactos)
     contacto = next(c for c in contactos if c["cedula"] == cedula)
     assert contacto["total_postulaciones"] == 1
-    assert contacto["ultimo_estado_pipeline"] == "pendiente_autorizacion"
+    # El paso de autorización manual quedó anulado: entra directo a "postulación revisada".
+    assert contacto["ultimo_estado_pipeline"] == "postulacion_revisada"

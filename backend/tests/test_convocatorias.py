@@ -38,16 +38,21 @@ def test_la_vacante_nace_con_su_convocatoria_1(client, unique_suffix, crear_carg
     assert vacante["convocatoria_actual"]["slug"]
 
 
-def test_sin_primera_convocatoria_no_se_crea(client, reclutador_headers, unique_suffix, crear_cargo):
-    """«Nueva vacante» sigue siendo un paso: siempre trae su ciclo."""
+def test_nace_en_borrador_sin_convocatoria(client, reclutador_headers, unique_suffix, crear_cargo):
+    """Una vacante nueva no trae ciclo: nace en borrador, sin ninguna convocatoria
+    todavía. Nace recién al activarla."""
     respuesta = client.post(
         "/api/v1/vacantes",
-        json={"cargo_id": crear_cargo(unique_suffix)["id"], "descripcion": "x"},
+        json={"cargo_id": crear_cargo(unique_suffix)["id"]},
         headers=reclutador_headers,
     )
 
-    assert respuesta.status_code == 422
-    assert "primera_convocatoria" in respuesta.json()["detail"]
+    assert respuesta.status_code == 201
+    vacante = respuesta.json()
+    assert vacante["estado"] == "borrador"
+    assert vacante["activa"] is False
+    assert vacante["convocatorias"] == []
+    assert vacante["convocatoria_actual"] is None
 
 
 # -------------------------------------------------------- Volver a convocar
@@ -105,7 +110,7 @@ def test_una_vacante_inactiva_no_se_convoca(client, reclutador_headers, unique_s
     )
 
     assert respuesta.status_code == 400
-    assert "desactivada" in respuesta.json()["detail"]
+    assert "no está activa" in respuesta.json()["detail"]
 
 
 # ------------------------------------------------------- Los postulantes
@@ -193,3 +198,68 @@ def test_el_ciclo_se_edita_por_la_convocatoria(client, reclutador_headers, uniqu
     assert respuesta.json()["asunto"] == "Editado"
     assert respuesta.json()["estado"] == "abierta"
     assert respuesta.json()["slug"] == vacante["slug"], "el slug no se recalcula: ya está repartido"
+
+
+# --------------------------------------------- Fecha coherente con "abierta"
+
+
+def test_no_se_puede_dejar_abierta_con_fecha_pasada(
+    client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante
+):
+    """Editar la fecha a una ya pasada sin cerrar la convocatoria la dejaría sin
+    recibir postulaciones en silencio: se corta al guardar, no después."""
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"])
+
+    respuesta = client.put(
+        f"/api/v1/convocatorias/{vacante['convocatoria_id']}",
+        json={"fecha_limite": _en_dias(-1), "estado": "abierta"},
+        headers=reclutador_headers,
+    )
+
+    assert respuesta.status_code == 400
+    assert "futura" in respuesta.json()["detail"]
+
+
+def test_fecha_pasada_si_vale_para_una_convocatoria_que_se_cierra(
+    client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante
+):
+    """La restricción es solo para `abierta`: cerrarla con una fecha ya pasada
+    (lo normal al cerrar algo que venció) no tiene nada de incoherente."""
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"])
+
+    respuesta = client.put(
+        f"/api/v1/convocatorias/{vacante['convocatoria_id']}",
+        json={"fecha_limite": _en_dias(-1), "estado": "cerrada"},
+        headers=reclutador_headers,
+    )
+
+    assert respuesta.status_code == 200
+
+
+def test_no_se_puede_activar_una_vacante_con_fecha_pasada(client, reclutador_headers, unique_suffix, crear_cargo):
+    cargo = crear_cargo(unique_suffix)
+    vacante = client.post("/api/v1/vacantes", json={"cargo_id": cargo["id"]}, headers=reclutador_headers).json()
+
+    respuesta = client.post(
+        f"/api/v1/vacantes/{vacante['id']}/activar",
+        json={"fecha_limite": _en_dias(-1), "estado": "abierta"},
+        headers=reclutador_headers,
+    )
+
+    assert respuesta.status_code == 400
+    assert "futura" in respuesta.json()["detail"]
+
+
+def test_no_se_puede_reconvocar_con_fecha_pasada(
+    client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante
+):
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"], estado="abierta")
+
+    respuesta = client.post(
+        f"/api/v1/vacantes/{vacante['id']}/convocatorias",
+        json={"fecha_limite": _en_dias(-1), "estado": "abierta"},
+        headers=reclutador_headers,
+    )
+
+    assert respuesta.status_code == 400
+    assert "futura" in respuesta.json()["detail"]

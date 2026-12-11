@@ -9,8 +9,11 @@ import type {
   EstadoVacante,
   Evaluacion,
   Postulacion,
+  PostulacionDetalle,
   Usuario,
   Vacante,
+  Verificacion,
+  VistaPreviaDelPost,
   RolNombre,
 } from '@/types'
 import { cargosService, type CargoCreate } from '@/services/cargosService'
@@ -32,6 +35,9 @@ interface DataState {
   postulaciones: Postulacion[]
   contactos: Contacto[]
   evaluacionesPorPostulacion: Record<string, Evaluacion[]>
+  verificacionesPorPostulacion: Record<string, Verificacion[]>
+  detalleCandidato: PostulacionDetalle | null
+  detalleCandidatoCargando: boolean
   usuarios: Usuario[]
 
   fetchCargos: () => Promise<void>
@@ -49,22 +55,29 @@ interface DataState {
   deleteCatalogoItem: (tipo: CatalogoTipo, id: number) => Promise<void>
 
   fetchVacantes: () => Promise<void>
+  /** Nace en borrador, sin convocatoria: ver `activarVacante`. */
   createVacante: (data: VacantePayload) => Promise<Vacante>
   updateVacante: (id: string, data: VacantePayload) => Promise<Vacante>
+  /** Aprueba la vacante y abre su convocatoria 1. */
+  activarVacante: (id: string, data: ConvocatoriaPayload) => Promise<Vacante>
   toggleActivaVacante: (id: string) => Promise<void>
+  /** Borra la vacante de verdad: solo si no hay convocatoria abierta ni postulantes. */
+  eliminarVacante: (id: string) => Promise<void>
   /** Vuelve a convocar la vacante; la ronda anterior se cierra si seguía abierta. */
   abrirConvocatoria: (vacanteId: string, data: ConvocatoriaPayload) => Promise<void>
   // Lo que sigue actúa sobre una **convocatoria** (su id), no sobre la vacante: el
   // ciclo y el post son de la ronda.
   actualizarConvocatoria: (convocatoriaId: string, data: ConvocatoriaPayload) => Promise<void>
+  /** Borra la ronda de verdad: solo si no está abierta ni tiene postulantes. */
+  eliminarConvocatoria: (convocatoriaId: string) => Promise<void>
   cambiarEstadoConvocatoria: (convocatoriaId: string, estado: EstadoVacante) => Promise<void>
   cambiarEstadoDelPost: (convocatoriaId: string, estado: EstadoDelPost) => Promise<void>
   publicarEnLinkedIn: (convocatoriaId: string) => Promise<{ simulado: boolean; mensaje: string }>
   enviarInterno: (convocatoriaId: string) => Promise<string>
-  shareWhatsApp: (convocatoriaId: string) => Promise<string>
+  shareWhatsApp: (convocatoriaId: string) => Promise<{ whatsapp_url: string; previa: VistaPreviaDelPost }>
 
   fetchPostulaciones: (filters?: { vacante_id?: string }) => Promise<void>
-  authorizePostulacion: (id: string) => Promise<void>
+  rescatarPostulacion: (id: string) => Promise<void>
   movePostulacionStage: (id: string, estado: EstadoPipeline) => Promise<void>
 
   fetchContactos: (filters?: { q?: string; nivel_instruccion?: string }) => Promise<void>
@@ -73,6 +86,18 @@ interface DataState {
   addEvaluacion: (
     postulacionId: string,
     data: { tipo_evaluacion: string; puntaje: number; observaciones?: string }
+  ) => Promise<void>
+
+  abrirDetalleCandidato: (postulacionId: string) => Promise<void>
+  cerrarDetalleCandidato: () => void
+  generarAnalisisIA: (postulacionId: string) => Promise<void>
+
+  fetchVerificaciones: (postulacionId: string) => Promise<void>
+  subirDocumentoVerificacion: (postulacionId: string, verificacionId: string, file: File) => Promise<void>
+  confirmarVerificacion: (
+    postulacionId: string,
+    verificacionId: string,
+    data: { tiene_hallazgo?: boolean | null; detalle?: string | null }
   ) => Promise<void>
 
   fetchUsuarios: () => Promise<void>
@@ -94,6 +119,9 @@ export const useDataStore = create<DataState>((set, get) => ({
   postulaciones: [],
   contactos: [],
   evaluacionesPorPostulacion: {},
+  verificacionesPorPostulacion: {},
+  detalleCandidato: null,
+  detalleCandidatoCargando: false,
   usuarios: [],
 
   fetchCargos: async () => set({ cargos: await cargosService.list() }),
@@ -143,9 +171,18 @@ export const useDataStore = create<DataState>((set, get) => ({
     set((s) => ({ vacantes: s.vacantes.map((v) => (v.id === id ? vacante : v)) }))
     return vacante
   },
+  activarVacante: async (id, data) => {
+    const vacante = await vacantesService.activar(id, data)
+    set((s) => ({ vacantes: s.vacantes.map((v) => (v.id === id ? vacante : v)) }))
+    return vacante
+  },
   toggleActivaVacante: async (id) => {
     const vacante = await vacantesService.toggleActiva(id)
     set((s) => ({ vacantes: s.vacantes.map((v) => (v.id === id ? vacante : v)) }))
+  },
+  eliminarVacante: async (id) => {
+    await vacantesService.eliminar(id)
+    set((s) => ({ vacantes: s.vacantes.filter((v) => v.id !== id) }))
   },
   abrirConvocatoria: async (vacanteId, data) => {
     await vacantesService.abrirConvocatoria(vacanteId, data)
@@ -155,6 +192,10 @@ export const useDataStore = create<DataState>((set, get) => ({
   // que se vuelve a pedir la lista: es lo que mantiene a `convocatoria_actual` al día.
   actualizarConvocatoria: async (convocatoriaId, data) => {
     await convocatoriasService.update(convocatoriaId, data)
+    await get().fetchVacantes()
+  },
+  eliminarConvocatoria: async (convocatoriaId) => {
+    await convocatoriasService.eliminar(convocatoriaId)
     await get().fetchVacantes()
   },
   cambiarEstadoConvocatoria: async (convocatoriaId, estado) => {
@@ -175,14 +216,16 @@ export const useDataStore = create<DataState>((set, get) => ({
     await get().fetchVacantes()
     return mensaje
   },
-  shareWhatsApp: async (convocatoriaId) => {
-    const { whatsapp_url } = await convocatoriasService.shareWhatsApp(convocatoriaId)
-    return whatsapp_url
-  },
+  shareWhatsApp: (convocatoriaId) => convocatoriasService.shareWhatsApp(convocatoriaId),
 
   fetchPostulaciones: async (filters) => set({ postulaciones: await postulacionesService.list(filters) }),
-  authorizePostulacion: async (id) => {
-    await postulacionesService.autorizar(id)
+  rescatarPostulacion: async (id) => {
+    const actualizada = await postulacionesService.rescatar(id)
+    // El panel abierto también vive de su propia copia (como en `abrirDetalleCandidato`):
+    // se actualiza aparte, sin esperar a que el pipeline la vuelva a traer.
+    set((s) =>
+      s.detalleCandidato?.id === id ? { detalleCandidato: { ...s.detalleCandidato, rescatado: actualizada.rescatado } } : {}
+    )
     await get().fetchPostulaciones()
   },
   movePostulacionStage: async (id, estado) => {
@@ -199,6 +242,36 @@ export const useDataStore = create<DataState>((set, get) => ({
   addEvaluacion: async (postulacionId, data) => {
     await postulacionesService.addEvaluacion(postulacionId, data)
     await get().fetchEvaluaciones(postulacionId)
+  },
+
+  abrirDetalleCandidato: async (postulacionId) => {
+    set({ detalleCandidato: null, detalleCandidatoCargando: true })
+    try {
+      const detalle = await postulacionesService.detalle(postulacionId)
+      set({ detalleCandidato: detalle })
+    } finally {
+      set({ detalleCandidatoCargando: false })
+    }
+  },
+  cerrarDetalleCandidato: () => set({ detalleCandidato: null }),
+  generarAnalisisIA: async (postulacionId) => {
+    const analisis = await postulacionesService.generarAnalisisIA(postulacionId)
+    // Solo se pisa el análisis: el resto del panel (etapa, preguntas filtro...) se
+    // queda como está, sin recargar todo el detalle por esto.
+    set((s) => (s.detalleCandidato ? { detalleCandidato: { ...s.detalleCandidato, analisis_ia: analisis } } : {}))
+  },
+
+  fetchVerificaciones: async (postulacionId) => {
+    const verificaciones = await postulacionesService.listVerificaciones(postulacionId)
+    set((s) => ({ verificacionesPorPostulacion: { ...s.verificacionesPorPostulacion, [postulacionId]: verificaciones } }))
+  },
+  subirDocumentoVerificacion: async (postulacionId, verificacionId, file) => {
+    await postulacionesService.subirDocumentoVerificacion(postulacionId, verificacionId, file)
+    await get().fetchVerificaciones(postulacionId)
+  },
+  confirmarVerificacion: async (postulacionId, verificacionId, data) => {
+    await postulacionesService.confirmarVerificacion(postulacionId, verificacionId, data)
+    await get().fetchVerificaciones(postulacionId)
   },
 
   fetchUsuarios: async () => set({ usuarios: await usuariosService.list() }),

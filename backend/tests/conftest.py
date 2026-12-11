@@ -40,6 +40,13 @@ os.environ["DATABASE_URL"] = f"{_RAIZ}/{_BASE_DE_PRUEBAS}"
 # sirve para firmar nada fuera de aquí y no debe parecerse al de desarrollo.
 os.environ.setdefault("SECRET_KEY", "clave-solo-para-pruebas-" + uuid.uuid4().hex)
 
+# Las pruebas dependen de las cuentas de demo que siembra `run_seed()` fuera de
+# producción (ver `login()` más abajo). Se fuerza, no `setdefault`: si quien corre
+# `pytest` tiene `ENTORNO=produccion` en su entorno (por ejemplo, porque así está puesto
+# en el `.env` para el despliegue real), las pruebas no deben heredarlo y quedarse sin
+# con quién loguearse.
+os.environ["ENTORNO"] = "desarrollo"
+
 from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
@@ -113,6 +120,18 @@ def _base_limpia():
     configuracion = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     configuracion.set_main_option("sqlalchemy.url", str(engine.url))
     command.upgrade(configuracion, "head")
+    yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _buckets_de_pruebas():
+    """Igual que la base de datos: las pruebas suben archivos a MinIO, pero nunca a
+    los buckets de verdad. Se queda para toda la sesión; no hace falta deshacerlo."""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    settings.minio_bucket_posts = "test-posts"
+    settings.minio_bucket_postulantes = "test-postulantes"
     yield
 
 
@@ -201,41 +220,59 @@ def entrevistador_headers(client: TestClient) -> dict[str, str]:
 
 @pytest.fixture()
 def crear_vacante(client: TestClient, reclutador_headers: dict[str, str]):
-    """Crea una vacante y devuelve su JSON.
+    """Crea una vacante, la activa, y devuelve su JSON.
 
-    Desde la migración 0006 la vacante nace en **borrador** y el título sale del cargo,
-    no del payload. Casi toda prueba que usa una vacante la quiere visible, así que el
-    valor por defecto aquí es `abierta`: pedir el estado en cada llamada escondería la
-    intención detrás de ruido.
+    Desde la migración 0011 la vacante nace en **borrador** y sin ninguna convocatoria:
+    nace recién al activarla. Casi toda prueba la quiere activa y con su convocatoria
+    abierta, así que esto hace las dos llamadas por defecto (`sin_activar=True` deja la
+    vacante en borrador para quien pruebe justo eso). El título sale del cargo, no del
+    payload.
 
     Centralizado por lo aprendido con los cargos: cuando el contrato cambió, el arreglo
     fue un archivo en vez de cuatro.
     """
 
-    # Desde la migración 0010 el ciclo (fecha, estado, post) es de la **convocatoria**;
-    # la vacante nace con la suya. Estos campos del payload viejo se desvían a
-    # `primera_convocatoria` para que las pruebas sigan hablando en plano.
-    CAMPOS_DEL_CICLO = ("fecha_limite", "estado", "asunto", "post_cuerpo", "post_imagen_url", "post_programado_para")
+    # El ciclo (fecha, estado, post) es de la **convocatoria**, y se manda al activar,
+    # no al crear la vacante. Estos campos del payload viejo se desvían ahí para que
+    # las pruebas sigan hablando en plano.
+    CAMPOS_DEL_CICLO = ("fecha_limite", "estado", "asunto", "post_cuerpo", "post_imagen_url")
 
-    def _crear(cargo_id: int, *, dias_de_plazo: int = 10, estado: str = "abierta", **campos):
-        fecha = datetime.now(timezone.utc) + timedelta(days=dias_de_plazo)
+    def _crear(cargo_id: int, *, dias_de_plazo: int = 10, estado: str = "abierta", sin_activar: bool = False, **campos):
+        # Una convocatoria "abierta" con fecha ya pasada no se puede **crear** así
+        # (el servidor lo rechaza: ver `fecha_coherente_o_400`), pero sí existe en la
+        # vida real cuando el reloj la alcanza después de creada. Para simular
+        # exactamente eso, se activa con una fecha futura y luego se adelanta el
+        # reloj a mano, directo en la base, sin pasar otra vez por esa validación.
+        vencida_de_antemano = dias_de_plazo < 0 and estado == "abierta"
+        fecha = datetime.now(timezone.utc) + timedelta(days=1 if vencida_de_antemano else dias_de_plazo)
         ciclo = {"fecha_limite": fecha.isoformat(), "estado": estado}
         for campo in CAMPOS_DEL_CICLO:
             if campo in campos:
                 ciclo[campo] = campos.pop(campo)
-        cuerpo = {
-            "cargo_id": cargo_id,
-            "descripcion": "Descripción de prueba",
-            "primera_convocatoria": ciclo,
-            **campos,
-        }
-        respuesta = client.post("/api/v1/vacantes", json=cuerpo, headers=reclutador_headers)
+
+        respuesta = client.post("/api/v1/vacantes", json={"cargo_id": cargo_id, **campos}, headers=reclutador_headers)
         assert respuesta.status_code == 201, respuesta.text
+        vacante = respuesta.json()
+        if sin_activar:
+            return vacante
+
+        respuesta = client.post(f"/api/v1/vacantes/{vacante['id']}/activar", json=ciclo, headers=reclutador_headers)
+        assert respuesta.status_code == 200, respuesta.text
         vacante = respuesta.json()
         # Las pruebas que miran `vacante["slug"]` o `vacante["post_estado"]` siguen
         # valiendo: se aplanan desde la convocatoria actual. `id` sigue siendo el de la
         # vacante; `convocatoria_id` es el de la ronda, para las rutas de /convocatorias.
         actual = vacante["convocatoria_actual"]
+
+        if vencida_de_antemano:
+            fecha_vencida = datetime.now(timezone.utc) + timedelta(days=dias_de_plazo)
+            with engine.begin() as conexion:
+                conexion.execute(
+                    text("UPDATE convocatorias SET fecha_limite = :fecha WHERE id = :id"),
+                    {"fecha": fecha_vencida, "id": actual["id"]},
+                )
+            actual = {**actual, "fecha_limite": fecha_vencida.isoformat()}
+
         return {
             **vacante,
             "convocatoria_id": actual["id"],

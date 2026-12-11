@@ -14,13 +14,14 @@ from urllib.parse import quote
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import get_db
 from app.core.security import get_current_user, require_roles
 from app.models.convocatoria import Convocatoria
+from app.models.importacion import ImportacionArchivo, ImportacionMasiva
 from app.models.postulacion import Postulacion
 from app.models.usuario import Usuario
 from app.models.vacante import TokenLinkedIn, Vacante
@@ -30,12 +31,15 @@ from app.schemas.convocatoria import (
     ConvocatoriaCreate,
     ConvocatoriaOut,
     EnvioInternoOut,
+    GenerarPostPayload,
     ParaCompartirEnLinkedIn,
     ResultadoDePublicacion,
+    TextoDePostGenerado,
     VistaPreviaDelPost,
     WhatsAppShareOut,
 )
-from app.services import almacenamiento_service, configuracion_service, correo_service, linkedin_service
+from app.schemas.importacion import ImportacionArchivoOut, ImportacionMasivaOut
+from app.services import almacenamiento_service, configuracion_service, correo_service, ia_texto_service, linkedin_service
 from app.services import post_service, whatsapp_service
 
 router = APIRouter()
@@ -75,6 +79,23 @@ def aplicar(convocatoria: Convocatoria, payload: ConvocatoriaCreate) -> None:
         setattr(convocatoria, campo, valor)
 
 
+def fecha_coherente_o_400(payload: ConvocatoriaCreate) -> None:
+    """Una convocatoria que queda `abierta` con la fecha límite ya pasada deja de
+    aceptar postulaciones (`Convocatoria.acepta_postulaciones`) sin que nadie lo note
+    hasta que un candidato se encuentra el enlace caducado. Se corta aquí, al guardar,
+    en vez de dejar que pase en silencio."""
+    if payload.estado != "abierta":
+        return
+    limite = payload.fecha_limite
+    if limite.tzinfo is None:
+        limite = limite.replace(tzinfo=timezone.utc)
+    if limite <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha límite tiene que ser futura para que la convocatoria siga recibiendo postulaciones.",
+        )
+
+
 # ------------------------------------------------------------- Editar el ciclo
 
 
@@ -88,9 +109,48 @@ def actualizar_convocatoria(
 ) -> ConvocatoriaOut:
     """Cambia fecha, estado y post. El slug **no** se recalcula: ya está repartido."""
     convocatoria = convocatoria_o_404(db, convocatoria_id)
+    fecha_coherente_o_400(payload)
     aplicar(convocatoria, payload)
     db.commit()
     return a_salida(db, convocatoria_o_404(db, convocatoria_id), request)
+
+
+@router.delete("/{convocatoria_id}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_convocatoria(
+    convocatoria_id: UUID,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> None:
+    """Borra la ronda de verdad. Solo si no está abierta (perdería el enlace ya
+    repartido) y no tiene postulantes (borrar los datos de un candidato no está
+    implementado todavía, ver CLAUDE.md).
+
+    Si era la última convocatoria de la vacante, la vacante vuelve a **borrador**:
+    es el mismo estado en que nace una vacante que nunca se activó, y evita dejarla
+    "activa" o "inactiva" sin ninguna convocatoria detrás, que rompería todo lo que
+    da por hecho que esas dos solo existen con `convocatoria_actual` presente.
+    """
+    convocatoria = convocatoria_o_404(db, convocatoria_id)
+    if convocatoria.estado == "abierta":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Está abierta: ciérrala antes de eliminarla."
+        )
+    tiene_postulantes = db.scalar(
+        select(func.count()).select_from(Postulacion).where(Postulacion.convocatoria_id == convocatoria_id)
+    )
+    if tiene_postulantes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Tiene postulantes registrados: no se puede eliminar."
+        )
+    vacante = convocatoria.vacante
+    db.delete(convocatoria)
+    db.flush()
+    le_quedan = db.scalar(
+        select(func.count()).select_from(Convocatoria).where(Convocatoria.vacante_id == vacante.id)
+    )
+    if not le_quedan:
+        vacante.estado = "borrador"
+    db.commit()
 
 
 @router.patch("/{convocatoria_id}/estado", response_model=ConvocatoriaOut)
@@ -115,7 +175,7 @@ def cambiar_estado_del_post(
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_roles("super_admin", "reclutador")),
 ) -> ConvocatoriaOut:
-    """Mover el post entre borrador y programado a mano.
+    """Mueve el post a mano (por ejemplo, de vuelta a borrador).
 
     No sirve para marcarlo 'publicado': eso solo lo pone el publicador, porque si no
     la pantalla diría que salió algo que nunca salió.
@@ -125,11 +185,6 @@ def cambiar_estado_del_post(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="'publicado' no se pone a mano: resulta de publicar de verdad",
-        )
-    if payload.post_estado == "programado" and convocatoria.post_programado_para is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Para programar el post hace falta una fecha y hora de publicación",
         )
     convocatoria.post_estado = payload.post_estado
     db.commit()
@@ -153,12 +208,41 @@ def vista_previa_del_post(
     )
 
 
-def _compartible_o_400(convocatoria: Convocatoria) -> None:
-    """Lo que no debe salir, no sale: ni una interna ni una que no esté abierta."""
-    if convocatoria.vacante.visibilidad == "interna":
+@router.post("/{convocatoria_id}/generar-post", response_model=TextoDePostGenerado)
+def generar_post_con_tono(
+    convocatoria_id: UUID,
+    payload: GenerarPostPayload,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> TextoDePostGenerado:
+    """Reescribe el texto del post (hoy `post_cuerpo`, o si no, la misión del cargo) en
+    el tono elegido, con emojis. No guarda nada: la pantalla lo pone en el campo de
+    texto para que se revise antes de publicar, igual que cualquier otro borrador."""
+    convocatoria = convocatoria_o_404(db, convocatoria_id)
+    vacante = convocatoria.vacante
+    texto_base = convocatoria.post_cuerpo or (vacante.cargo.mision if vacante.cargo else None) or vacante.titulo
+    try:
+        texto = ia_texto_service.generar_texto_de_post(db, texto_base=texto_base, tono=payload.tono)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    except ia_texto_service.GeneracionNoConfigurada as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Una vacante interna no se publica en LinkedIn. Cámbiala a pública o mixta.",
+            detail="Configura una clave de OpenRouter o Claude en Configuración para usar esto.",
+        ) from error
+    except ia_texto_service.GeneracionFallida as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo generar el texto: {error}"
+        ) from error
+    return TextoDePostGenerado(texto=texto)
+
+
+def _compartible_o_400(convocatoria: Convocatoria) -> None:
+    """Lo que no debe salir, no sale: ni una interna ni una que no esté abierta."""
+    if not convocatoria.vacante.visible_publica:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Una vacante que no es pública no se publica en LinkedIn. Marca «Pública» para poder hacerlo.",
         )
     if convocatoria.estado != "abierta":
         raise HTTPException(
@@ -222,17 +306,16 @@ def _miniatura_para_linkedin(
     if extension not in linkedin_service.FORMATOS_DE_IMAGEN_EN_LINKEDIN:
         return None, f"La imagen no se envió: LinkedIn no acepta {extension or 'ese formato'}, solo JPG, PNG o GIF."
 
-    # La imagen vive en nuestro volumen; LinkedIn necesita los bytes, no la URL.
+    # La imagen vive en MinIO; LinkedIn necesita los bytes, no la URL.
     relativa = convocatoria.post_imagen_url.split("/media/", 1)[-1]
     try:
-        ruta = almacenamiento_service.ruta_de_media(relativa)
-        contenido = ruta.read_bytes()
-    except (HTTPException, OSError):
+        contenido, nombre_archivo = almacenamiento_service.leer_media_publico(relativa)
+    except HTTPException:
         return None, "La imagen no se envió: no se encontró el archivo en el servidor."
 
     try:
         urn = linkedin_service.subir_imagen(
-            access_token=access_token, persona_urn=persona_urn, contenido=contenido, nombre=ruta.name
+            access_token=access_token, persona_urn=persona_urn, contenido=contenido, nombre=nombre_archivo
         )
     except httpx.HTTPError as error:
         return None, f"La imagen no se envió: LinkedIn la rechazó ({error})."
@@ -249,10 +332,10 @@ def publicar_en_linkedin(
 ) -> ResultadoDePublicacion:
     convocatoria = convocatoria_o_404(db, convocatoria_id)
     vacante = convocatoria.vacante
-    if vacante.visibilidad == "interna":
+    if not vacante.visible_publica:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Una vacante interna no se publica en LinkedIn. Cámbiala a pública o mixta.",
+            detail="Una vacante que no es pública no se publica en LinkedIn. Marca «Pública» para poder hacerlo.",
         )
 
     enlace = post_service.url_publica(request, convocatoria)
@@ -294,7 +377,7 @@ def publicar_en_linkedin(
             texto=texto,
             enlace=enlace,
             titulo=convocatoria.asunto or vacante.titulo,
-            descripcion=convocatoria.post_cuerpo or vacante.descripcion,
+            descripcion=convocatoria.post_cuerpo or vacante.cargo.mision or "",
             imagen_urn=imagen_urn,
         )
     except httpx.HTTPError as error:
@@ -409,10 +492,10 @@ def enviar_internamente(
 ) -> EnvioInternoOut:
     convocatoria = convocatoria_o_404(db, convocatoria_id)
     vacante = convocatoria.vacante
-    if vacante.visibilidad == "publica":
+    if not vacante.visible_interna:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Esta vacante es pública: no tiene envío interno. Cámbiala a interna o mixta.",
+            detail="Esta vacante no es interna: no tiene envío interno. Marca «Interna» para poder enviarla.",
         )
     destinatarios = vacante.destinatarios_internos or []
     if not destinatarios:
@@ -454,11 +537,114 @@ def enviar_internamente(
 
 @router.get("/{convocatoria_id}/share-whatsapp", response_model=WhatsAppShareOut)
 def compartir_whatsapp(
-    convocatoria_id: UUID, request: Request, db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)
+    convocatoria_id: UUID, request: Request, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
 ) -> WhatsAppShareOut:
+    """El mismo texto completo que se publica —condiciones, campos, imagen y
+    etiquetas incluidos—, con el enlace de `/compartir/{slug}` en vez del del
+    formulario: así WhatsApp arma su tarjeta con la imagen y la descripción al
+    mandar el mensaje. La vista previa que se enseña antes de abrir WhatsApp se arma
+    con ese mismo enlace, para que sea igual a lo que de verdad se manda.
+    """
     convocatoria = convocatoria_o_404(db, convocatoria_id)
-    return WhatsAppShareOut(
-        whatsapp_url=whatsapp_service.build_share_link(
-            convocatoria.vacante.titulo, post_service.url_publica(request, convocatoria)
-        )
+    origen = post_service.origen_del_frontend(request).rstrip("/")
+    enlace_con_tarjeta = f"{origen}/compartir/{convocatoria.slug}"
+    previa = post_service.armar_vista_previa(
+        convocatoria, enlace_con_tarjeta, post_service.nombre_de_quien_publica(db, usuario)
     )
+    return WhatsAppShareOut(whatsapp_url=whatsapp_service.build_share_link(previa.cuerpo), previa=previa)
+
+
+# ------------------------------------------------------- Importación masiva de candidatos
+
+
+def _a_salida_importacion(importacion: ImportacionMasiva) -> ImportacionMasivaOut:
+    archivos = [ImportacionArchivoOut.model_validate(a) for a in importacion.archivos]
+    return ImportacionMasivaOut(
+        id=importacion.id,
+        convocatoria_id=importacion.convocatoria_id,
+        creado_en=importacion.creado_en,
+        archivos=archivos,
+        total=len(archivos),
+        completados=sum(1 for a in archivos if a.estado == "completado"),
+        con_error=sum(1 for a in archivos if a.estado == "error"),
+        terminado=all(a.estado in ("completado", "error") for a in archivos),
+    )
+
+
+@router.post(
+    "/{convocatoria_id}/importaciones", response_model=ImportacionMasivaOut, status_code=status.HTTP_201_CREATED
+)
+async def importar_candidatos(
+    convocatoria_id: UUID,
+    archivos: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> ImportacionMasivaOut:
+    """Sube un lote de CV (PDF, Word o foto) y los manda a leer en segundo plano.
+
+    La petición no espera a que se lean: cada archivo se guarda (igual que un CV
+    normal, en `postulantes/`) y se encola una tarea de Celery por archivo. El avance
+    se consulta con `GET /importaciones/{id}`.
+    """
+    convocatoria_o_404(db, convocatoria_id)
+    if not archivos:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Sube al menos un archivo")
+
+    importacion = ImportacionMasiva(convocatoria_id=convocatoria_id, creado_por_id=usuario.id)
+    db.add(importacion)
+    db.flush()
+
+    # Se importa aquí (no arriba del archivo) para no cargar Celery en el proceso de
+    # uvicorn si nadie usa esta pantalla: solo hace falta `.delay`, que solo manda el
+    # mensaje a Redis.
+    from app.tasks.importacion_tasks import procesar_archivo
+
+    for orden, archivo in enumerate(archivos):
+        try:
+            url = await almacenamiento_service.guardar_cv(archivo)
+        except HTTPException as error:
+            # Un archivo del lote con formato o tamaño inválido no tumba el resto: se
+            # deja constancia y se sigue con los demás.
+            fila = ImportacionArchivo(
+                importacion_id=importacion.id,
+                orden=orden,
+                nombre_original=archivo.filename or f"archivo-{orden + 1}",
+                ruta_archivo="",
+                estado="error",
+                error=str(error.detail),
+            )
+            db.add(fila)
+            continue
+
+        ruta_relativa = url.removeprefix("/api/v1/archivos/")
+        fila = ImportacionArchivo(
+            importacion_id=importacion.id,
+            orden=orden,
+            nombre_original=archivo.filename or f"archivo-{orden + 1}",
+            ruta_archivo=ruta_relativa,
+            estado="pendiente",
+        )
+        db.add(fila)
+        db.flush()
+        procesar_archivo.delay(str(fila.id))
+
+    db.commit()
+    db.refresh(importacion)
+    return _a_salida_importacion(importacion)
+
+
+@router.get("/importaciones/{importacion_id}", response_model=ImportacionMasivaOut)
+def ver_importacion(
+    importacion_id: UUID,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(get_current_user),
+) -> ImportacionMasivaOut:
+    """El avance del lote: para refrescar mientras Celery va terminando cada archivo."""
+    importacion = db.scalar(
+        select(ImportacionMasiva)
+        .options(selectinload(ImportacionMasiva.archivos))
+        .where(ImportacionMasiva.id == importacion_id)
+    )
+    if importacion is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Importación no encontrada")
+    return _a_salida_importacion(importacion)

@@ -33,6 +33,16 @@ export const ESTADOS_DE_ESTUDIO = ['Graduado', 'En curso', 'Incompleto'] as cons
 
 export const JERARQUIAS = ['Junior', 'Semi-Senior', 'Senior', 'Jefatura', 'Dirección'] as const
 
+export const TIPOS_DE_FORMACION = [
+  'Diplomado',
+  'Curso',
+  'Capacitación',
+  'Taller',
+  'Seminario',
+  'Certificación',
+  'Otro',
+] as const
+
 export const NIVELES_DE_IDIOMA = ['Básico', 'Intermedio', 'Avanzado', 'Nativo'] as const
 
 export const MESES = [

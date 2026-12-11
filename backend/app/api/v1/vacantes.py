@@ -5,11 +5,11 @@ aquí: vive en `/convocatorias`. Aquí queda crear y editar las condiciones, act
 desactivar la vacante, y abrir una convocatoria nueva.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import get_db
@@ -17,12 +17,19 @@ from app.core.security import get_current_user, require_roles
 from app.core.utils import slugify
 from app.models.cargo import Cargo
 from app.models.convocatoria import Convocatoria
+from app.models.postulacion import Postulacion
 from app.models.tipo_contrato import TipoContrato
 from app.models.usuario import Usuario
 from app.models.vacante import Vacante
-from app.schemas.convocatoria import ConvocatoriaCreate, ConvocatoriaOut, VistaPreviaDelPost
+from app.schemas.convocatoria import (
+    ConvocatoriaCreate,
+    ConvocatoriaOut,
+    GenerarPostGenericoPayload,
+    TextoDePostGenerado,
+    VistaPreviaDelPost,
+)
 from app.schemas.vacante import ImagenSubidaOut, VacanteCreate, VacanteOut
-from app.services import almacenamiento_service, post_service
+from app.services import almacenamiento_service, ia_texto_service, post_service
 from app.api.v1 import convocatorias as convocatorias_api
 
 router = APIRouter()
@@ -71,7 +78,7 @@ def _validar_referencias(db: Session, payload: VacanteCreate) -> Cargo:
 
 
 def _aplicar(vacante: Vacante, payload: VacanteCreate) -> None:
-    datos = payload.model_dump(exclude={"primera_convocatoria"})
+    datos = payload.model_dump()
     datos["campos_personalizados"] = [c.model_dump() for c in payload.campos_personalizados]
     datos["destinatarios_internos"] = [str(c) for c in payload.destinatarios_internos]
     for campo, valor in datos.items():
@@ -117,19 +124,13 @@ def crear_vacante(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_roles("super_admin", "reclutador")),
 ) -> VacanteOut:
-    """Crea la vacante **y su convocatoria 1**: «Nueva vacante» sigue siendo un paso."""
-    if payload.primera_convocatoria is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Una vacante nace con su primera convocatoria: falta `primera_convocatoria`",
-        )
+    """Crea la vacante **en borrador**: sin convocatoria todavía, para que la revisen
+    antes de que exista ningún enlace que compartir. Nace al activarla (`/activar`)."""
     cargo = _validar_referencias(db, payload)
 
     vacante = Vacante(titulo=cargo.nombre, empleador_id=current_user.id)
     _aplicar(vacante, payload)
     db.add(vacante)
-    db.flush()
-    db.add(_nueva_convocatoria(vacante, payload.primera_convocatoria, current_user.id))
     db.commit()
     return _a_salida(db, _vacante_o_404(db, vacante.id), request)
 
@@ -142,10 +143,38 @@ def actualizar_vacante(
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_roles("super_admin", "reclutador")),
 ) -> VacanteOut:
-    """Actualiza las condiciones. `primera_convocatoria` se ignora: el ciclo va por `/convocatorias`."""
+    """Actualiza las condiciones, en borrador o ya activa. El ciclo va por `/convocatorias`."""
     vacante = _vacante_o_404(db, vacante_id)
     _validar_referencias(db, payload)
     _aplicar(vacante, payload)
+    db.commit()
+    return _a_salida(db, _vacante_o_404(db, vacante_id), request)
+
+
+@router.post("/{vacante_id}/activar", response_model=VacanteOut)
+def activar_vacante(
+    vacante_id: UUID,
+    payload: ConvocatoriaCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> VacanteOut:
+    """Aprueba la vacante y abre su primera convocatoria.
+
+    Antes de esto la vacante está en borrador y no existe ningún enlace: nada se puede
+    compartir ni publicar. Activar es lo que lo crea —se pide la fecha límite aquí,
+    no al crear la vacante— y de aquí en adelante se desactiva/reactiva, no vuelve a
+    borrador.
+    """
+    vacante = _vacante_o_404(db, vacante_id)
+    if vacante.estado != "borrador":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Solo una vacante en borrador se puede activar"
+        )
+    convocatorias_api.fecha_coherente_o_400(payload)
+    convocatoria = _nueva_convocatoria(vacante, payload, current_user.id)
+    vacante.estado = "activa"
+    db.add(convocatoria)
     db.commit()
     return _a_salida(db, _vacante_o_404(db, vacante_id), request)
 
@@ -159,9 +188,47 @@ def alternar_activa(
 ) -> VacanteOut:
     """Se desactiva, no se borra: tiene convocatorias y postulantes detrás."""
     vacante = _vacante_o_404(db, vacante_id)
-    vacante.activa = not vacante.activa
+    if vacante.estado == "borrador":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Una vacante en borrador todavía no se activó"
+        )
+    vacante.estado = "inactiva" if vacante.estado == "activa" else "activa"
     db.commit()
     return _a_salida(db, _vacante_o_404(db, vacante_id), request)
+
+
+@router.delete("/{vacante_id}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_vacante(
+    vacante_id: UUID,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> None:
+    """Borra la vacante de verdad, no la desactiva (para eso está `toggle-activa`).
+
+    Solo cuando no hay nada que perder: ninguna convocatoria abierta (perdería el
+    enlace que alguien puede tener a mano) ni con postulantes (borrar los datos de un
+    candidato no está implementado todavía, ver CLAUDE.md). Al borrar, sus
+    convocatorias —ya sin postulantes— se van con ella.
+    """
+    vacante = _vacante_o_404(db, vacante_id)
+    if any(c.estado == "abierta" for c in vacante.convocatorias):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Tiene una convocatoria abierta: ciérrala antes de eliminar la vacante.",
+        )
+    tiene_postulantes = db.scalar(
+        select(func.count())
+        .select_from(Postulacion)
+        .join(Convocatoria, Convocatoria.id == Postulacion.convocatoria_id)
+        .where(Convocatoria.vacante_id == vacante_id)
+    )
+    if tiene_postulantes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Tiene postulantes registrados: no se puede eliminar. Desactívala en su lugar.",
+        )
+    db.delete(vacante)
+    db.commit()
 
 
 # -------------------------------------------------------- Las convocatorias
@@ -183,8 +250,10 @@ def abrir_convocatoria(
     vacante = _vacante_o_404(db, vacante_id)
     if not vacante.activa:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="La vacante está desactivada: actívala antes de convocar"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La vacante no está activa: actívala (o reactívala) antes de convocar",
         )
+    convocatorias_api.fecha_coherente_o_400(payload)
     anterior = vacante.convocatoria_actual
     if anterior is not None and anterior.estado == "abierta":
         anterior.estado = "cerrada"
@@ -198,6 +267,30 @@ def abrir_convocatoria(
 # --------------------------------------------------------------- Utilidades
 
 
+@router.post("/{vacante_id}/vista-previa", response_model=VistaPreviaDelPost)
+def vista_previa_de_activacion(
+    vacante_id: UUID,
+    payload: ConvocatoriaCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> VistaPreviaDelPost:
+    """Cómo se vería el post si se activa (o se reconvoca) con estos datos, sin
+    guardar nada todavía: para ir viendo el resultado mientras se completa el
+    formulario de activar o de nueva convocatoria.
+    """
+    vacante = _vacante_o_404(db, vacante_id)
+    anterior = vacante.convocatoria_actual
+    numero = (anterior.numero + 1) if anterior else 1
+    # Todavía no hay slug: lo pone el servidor al guardar. El enlace lo dice en vez de
+    # inventarse uno que no va a existir.
+    convocatoria = Convocatoria(numero=numero, slug="(se-genera-al-guardar)", **payload.model_dump())
+    convocatoria.vacante = vacante
+
+    enlace = post_service.url_publica(request, convocatoria)
+    return post_service.armar_vista_previa(convocatoria, enlace, post_service.nombre_de_quien_publica(db, usuario))
+
+
 @router.post("/vista-previa", response_model=VistaPreviaDelPost)
 def vista_previa_sin_guardar(
     payload: VacanteCreate,
@@ -207,29 +300,59 @@ def vista_previa_sin_guardar(
 ) -> VistaPreviaDelPost:
     """La vista previa con lo que hay escrito en el formulario, sin guardar nada.
 
-    Existe para poder ir viendo el post **mientras se arma**. La vacante y la
-    convocatoria que se construyen aquí no entran en la sesión: se usan y se tiran.
+    Existe para poder ir viendo el post mientras se arma la vacante, antes incluso de
+    crearla. La vacante y la convocatoria que se construyen aquí no entran en la
+    sesión: se usan y se tiran.
     """
     cargo = db.get(Cargo, payload.cargo_id)
     if cargo is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cargo no encontrado")
-    ciclo = payload.primera_convocatoria or ConvocatoriaCreate(fecha_limite=datetime.now(timezone.utc))
 
     vacante = Vacante(
-        **payload.model_dump(exclude={"campos_personalizados", "destinatarios_internos", "primera_convocatoria"}),
+        **payload.model_dump(exclude={"campos_personalizados", "destinatarios_internos"}),
         titulo=cargo.nombre,
         campos_personalizados=[c.model_dump() for c in payload.campos_personalizados],
         destinatarios_internos=[str(c) for c in payload.destinatarios_internos],
     )
     vacante.cargo = cargo
     vacante.tipo_contrato = db.get(TipoContrato, payload.tipo_contrato_id) if payload.tipo_contrato_id else None
-    # Todavía no hay slug: lo pone el servidor al guardar. El enlace lo dice en vez de
-    # inventarse uno que no va a existir.
-    convocatoria = Convocatoria(numero=1, slug="(se-genera-al-guardar)", **ciclo.model_dump())
+    # Sin fecha límite real todavía —se pide recién al activar—: un marcador a 30 días
+    # para que el post se pueda ver completo. No se guarda nada de esto.
+    convocatoria = Convocatoria(
+        numero=1,
+        slug="(se-genera-al-guardar)",
+        fecha_limite=datetime.now(timezone.utc) + timedelta(days=30),
+        estado="borrador",
+    )
     convocatoria.vacante = vacante
 
-    enlace = f"{post_service.origen_del_frontend(request)}/postular/{convocatoria.slug}"
+    enlace = post_service.url_publica(request, convocatoria)
     return post_service.armar_vista_previa(convocatoria, enlace, post_service.nombre_de_quien_publica(db, usuario))
+
+
+@router.post("/generar-post", response_model=TextoDePostGenerado)
+def generar_post_sin_convocatoria(
+    payload: GenerarPostGenericoPayload,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> TextoDePostGenerado:
+    """Reescribe en el tono elegido lo que haya ahora mismo en el campo de texto del
+    post (`texto_base`), incluso antes de activar la vacante —todavía no existe
+    convocatoria de la que leer nada—. No guarda nada."""
+    try:
+        texto = ia_texto_service.generar_texto_de_post(db, texto_base=payload.texto_base, tono=payload.tono)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    except ia_texto_service.GeneracionNoConfigurada as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Configura una clave de OpenRouter o Claude en Configuración para usar esto.",
+        ) from error
+    except ia_texto_service.GeneracionFallida as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo generar el texto: {error}"
+        ) from error
+    return TextoDePostGenerado(texto=texto)
 
 
 @router.post("/imagen", response_model=ImagenSubidaOut)

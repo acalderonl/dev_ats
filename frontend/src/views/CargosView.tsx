@@ -1,8 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Trash2, Loader2, Settings, Users, Star, Building2, FolderTree } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Trash2,
+  Loader2,
+  Settings,
+  Users,
+  Star,
+  Building2,
+  FolderTree,
+  Sparkles,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { departamentosService } from '@/services/departamentosService'
+import { cargosService } from '@/services/cargosService'
 import { Card } from '@/components/common/Card'
 import { Badge } from '@/components/common/Badge'
 import { Modal } from '@/components/common/Modal'
@@ -62,7 +77,11 @@ function formDesdeCargo(cargo: Cargo) {
         : [actividadNueva()],
     niveles_educacion:
       cargo.niveles_educacion.length > 0
-        ? cargo.niveles_educacion.map((n) => ({ catalogo_id: n.nivel_id, estado: n.estado }))
+        ? cargo.niveles_educacion.map((n) => ({
+            catalogo_id: n.nivel_id,
+            estado: n.estado,
+            requiere_documento: n.requiere_documento,
+          }))
         : [filaVacia(true)],
     titulos: cargo.titulos.length > 0 ? cargo.titulos.map((t) => ({ catalogo_id: t.id })) : [filaVacia()],
     areas_academicas:
@@ -79,7 +98,10 @@ function formDesdeCargo(cargo: Cargo) {
 
 /** Fila vacía del selector múltiple; con estado solo para el nivel de educación. */
 function filaVacia(conEstado = false): FilaDeCatalogo {
-  return { catalogo_id: null, ...(conEstado ? { estado: 'completa' as EstadoEducacion } : {}) }
+  return {
+    catalogo_id: null,
+    ...(conEstado ? { estado: 'completa' as EstadoEducacion, requiere_documento: false } : {}),
+  }
 }
 
 const FORM_VACIO = {
@@ -190,6 +212,19 @@ export function CargosView() {
   const [loading, setLoading] = useState(true)
   const [guardando, setGuardando] = useState(false)
   const [pestana, setPestana] = useState<'activos' | 'inactivos'>('activos')
+  // Recogidos por nombre de departamento: con pocos cargos no hace falta tocar nada,
+  // pero con muchos departamentos la lista entera abierta obliga a hacer scroll para
+  // llegar al que interesa.
+  const [departamentosRecogidos, setDepartamentosRecogidos] = useState<Set<string>>(new Set())
+
+  function alternarDepartamento(nombre: string) {
+    setDepartamentosRecogidos((actuales) => {
+      const siguiente = new Set(actuales)
+      if (siguiente.has(nombre)) siguiente.delete(nombre)
+      else siguiente.add(nombre)
+      return siguiente
+    })
+  }
   const [showNewCargo, setShowNewCargo] = useState(false)
   /** Cargo que se está editando; `null` cuando el modal crea uno nuevo. */
   const [cargoEnEdicion, setCargoEnEdicion] = useState<Cargo | null>(null)
@@ -197,6 +232,7 @@ export function CargosView() {
   /** Cargo cuyo estado se va a cambiar, a la espera de confirmación. */
   const [cargoAConfirmar, setCargoAConfirmar] = useState<Cargo | null>(null)
   const [cambiandoEstado, setCambiandoEstado] = useState(false)
+  const [generandoConIa, setGenerandoConIa] = useState(false)
 
   const [form, setForm] = useState(FORM_VACIO)
   // Lo que había al abrir el modal, para saber si hay algo que perder al cerrarlo.
@@ -245,6 +281,30 @@ export function CargosView() {
       .finally(() => setLoading(false))
   }, [fetchCargos, fetchCatalogo])
 
+  async function generarConIa() {
+    if (!form.nombre_id) return toast.error('Elige primero el nombre del cargo')
+    const nombreCargo = catalogos['nombres-cargo'].find((i) => i.id === form.nombre_id)?.nombre
+    if (!nombreCargo) return
+    setGenerandoConIa(true)
+    try {
+      const perfil = await cargosService.generarPerfil(nombreCargo)
+      setForm((f) => ({
+        ...f,
+        mision: perfil.mision ?? f.mision,
+        actividades:
+          perfil.actividades.length > 0
+            ? perfil.actividades.map((texto, i) => ({ id: crypto.randomUUID(), texto, favorita: i === 0 }))
+            : f.actividades,
+        experiencia_requerida: perfil.experiencia_requerida ?? f.experiencia_requerida,
+      }))
+      toast.success('Borrador generado: revísalo antes de guardar')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setGenerandoConIa(false)
+    }
+  }
+
   async function handleCreateCargo(e: React.FormEvent) {
     e.preventDefault()
     if (!form.nombre_id) {
@@ -267,7 +327,11 @@ export function CargosView() {
       // Las filas sin elegir no viajan: el formulario siempre muestra una vacía al final.
       niveles_educacion: form.niveles_educacion
         .filter((f) => f.catalogo_id !== null)
-        .map((f) => ({ nivel_id: f.catalogo_id as number, estado: f.estado ?? 'completa' })),
+        .map((f) => ({
+          nivel_id: f.catalogo_id as number,
+          estado: f.estado ?? 'completa',
+          requiere_documento: f.requiere_documento ?? false,
+        })),
       titulos_ids: form.titulos.filter((f) => f.catalogo_id !== null).map((f) => f.catalogo_id as number),
       areas_academicas_ids: form.areas_academicas
         .filter((f) => f.catalogo_id !== null)
@@ -347,7 +411,7 @@ export function CargosView() {
     setCambiandoEstado(true)
     try {
       await toggleCargoActivo(cargoAConfirmar.id)
-      toast.success(cargoAConfirmar.activo ? 'Cargo desactivado' : 'Cargo activado')
+      toast.success(cargoAConfirmar.activo ? 'Cargo archivado' : 'Cargo reactivado')
       setCargoAConfirmar(null)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -362,7 +426,7 @@ export function CargosView() {
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Cargos</h1>
           <p className="text-sm text-slate-500">
-            Descriptivos de puesto. Pulsa el estado de un cargo para activarlo o desactivarlo.
+            Descriptivos de puesto. Pulsa el estado de un cargo para archivarlo o reactivarlo.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -420,52 +484,58 @@ export function CargosView() {
           </p>
         </Card>
       ) : (
-        /* Contenido por departamentos: un bloque por cada uno, con sus cargos dentro. */
-        grupos.map((grupo) => (
+        /* Contenido por departamentos: un bloque por cada uno, con sus cargos dentro.
+           Se puede recoger para no tener que bajar por todos para llegar al que
+           interesa. */
+        grupos.map((grupo) => {
+          const recogido = departamentosRecogidos.has(grupo.nombre)
+          return (
           <section key={grupo.nombre} className="space-y-3">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+            <button
+              type="button"
+              onClick={() => alternarDepartamento(grupo.nombre)}
+              className="flex w-full items-center gap-2 text-left text-sm font-semibold text-slate-700 hover:text-slate-900"
+            >
+              {recogido ? (
+                <ChevronRight size={15} className="shrink-0 text-slate-400" />
+              ) : (
+                <ChevronDown size={15} className="shrink-0 text-slate-400" />
+              )}
               <Building2 size={15} className="text-slate-400" />
               {grupo.nombre}
               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
                 {grupo.cargos.length}
               </span>
-            </h2>
+            </button>
+        {!recogido && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {grupo.cargos.map((cargo) => (
             <Card
               key={cargo.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => abrirEdicion(cargo)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  abrirEdicion(cargo)
-                }
-              }}
-              title="Abrir para ver o modificar este cargo"
-              className="flex cursor-pointer flex-col justify-between p-4 transition-shadow hover:border-brand-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-brand-400"
+              className="flex flex-col justify-between overflow-hidden p-0 transition-shadow hover:border-brand-300 hover:shadow-md"
             >
-              <div>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => abrirEdicion(cargo)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    abrirEdicion(cargo)
+                  }
+                }}
+                title="Abrir para ver o modificar este cargo"
+                className="cursor-pointer p-4 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-400"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-medium text-slate-900">{cargo.nombre}</h3>
-                  {/* El estado es el interruptor: se pulsa y se confirma. `stopPropagation`
-                      evita que el clic abra además el modal de edición de la tarjeta. */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setCargoAConfirmar(cargo)
-                    }}
-                    title={cargo.activo ? 'Pulsa para desactivar este cargo' : 'Pulsa para activar este cargo'}
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                      cargo.activo
-                        ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                      cargo.activo ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-700'
                     }`}
                   >
                     {cargo.activo ? 'Activo' : 'Inactivo'}
-                  </button>
+                  </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   {cargo.clasificacion && <Badge tone="slate">{cargo.clasificacion}</Badge>}
@@ -484,11 +554,24 @@ export function CargosView() {
                     ` · ${EXPERIENCIA_TRAMOS.find((t) => t.valor === cargo.experiencia_requerida)?.etiqueta}`}
                 </p>
               </div>
+
+              <div className="flex justify-end border-t border-slate-100 bg-slate-50 px-4 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCargoAConfirmar(cargo)}
+                  className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm transition-colors hover:border-slate-300 hover:text-slate-900"
+                >
+                  {cargo.activo ? <Archive size={13} /> : <ArchiveRestore size={13} />}
+                  {cargo.activo ? 'Archivar' : 'Reactivar'}
+                </button>
+              </div>
             </Card>
           ))}
         </div>
+        )}
           </section>
-        ))
+          )
+        })
       )}
 
       {/* ---------- Nuevo cargo ---------- */}
@@ -514,6 +597,16 @@ export function CargosView() {
               items={catalogos['nombres-cargo']}
               onGestionar={() => setGestionando('nombres-cargo')}
             />
+            <button
+              type="button"
+              onClick={generarConIa}
+              disabled={!form.nombre_id || generandoConIa}
+              title="Genera un borrador de misión, actividades y experiencia con IA, a partir del nombre del cargo"
+              className="flex items-center gap-1.5 self-start rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand-700 hover:border-brand-300 hover:bg-brand-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {generandoConIa ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+              Generar misión, actividades y experiencia con IA
+            </button>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
@@ -640,6 +733,7 @@ export function CargosView() {
               items={catalogos['niveles-educacion']}
               onGestionar={() => setGestionando('niveles-educacion')}
               conEstado
+              conDocumentoObligatorio
               textoAgregar="Agregar otro nivel"
             />
 
@@ -747,20 +841,20 @@ export function CargosView() {
       <Modal
         open={cargoAConfirmar !== null}
         onClose={() => setCargoAConfirmar(null)}
-        title={cargoAConfirmar?.activo ? 'Desactivar cargo' : 'Activar cargo'}
+        title={cargoAConfirmar?.activo ? 'Archivar cargo' : 'Reactivar cargo'}
       >
         <div className="space-y-5">
           <p className="text-sm text-slate-600">
             {cargoAConfirmar?.activo ? (
               <>
-                ¿Seguro que quieres desactivar <strong>{cargoAConfirmar?.nombre}</strong>? Pasará a
+                ¿Seguro que quieres archivar <strong>{cargoAConfirmar?.nombre}</strong>? Pasará a
                 la pestaña <strong>Inactivos</strong> y dejará de ofrecerse al crear vacantes
                 nuevas. <strong>No se borra</strong>: las vacantes que ya lo usan no se tocan, y
                 puedes reactivarlo cuando quieras.
               </>
             ) : (
               <>
-                ¿Seguro que quieres activar <strong>{cargoAConfirmar?.nombre}</strong>? Volverá a la
+                ¿Seguro que quieres reactivar <strong>{cargoAConfirmar?.nombre}</strong>? Volverá a la
                 pestaña <strong>Activos</strong> y estará disponible al crear vacantes.
               </>
             )}

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TipoRespuesta = Literal["multiple", "unica", "texto", "booleano", "numero"]
 
@@ -53,6 +53,9 @@ MAXIMO_POR_CAMPO_DE_EDUCACION = 2
 class NivelDelCargo(BaseModel):
     nivel_id: int
     estado: EstadoEducacion = "completa"
+    # Si está activo, el formulario público exige subir el documento que respalda
+    # este nivel (un solo campo por vacante, no uno por nivel).
+    requiere_documento: bool = False
 
 
 class NivelDelCargoOut(NivelDelCargo):
@@ -123,6 +126,64 @@ class CargoCreate(BaseModel):
         return _validar_tope(v, "áreas académicas")
 
 
+class PreguntaFiltroCreate(BaseModel):
+    """Crea una pregunta en el catálogo (o devuelve la que ya existía con ese texto).
+
+    La categoría es obligatoria: sirve para agrupar y reutilizar, igual que la
+    clasificación de un cargo — una pregunta sin categoría no se podría encontrar
+    entre las demás al elegir de una ya existente."""
+
+    pregunta: str
+    tipo_respuesta: TipoRespuesta
+    opciones: list[str] | None = None
+    categoria: str
+    es_eliminatoria: bool = False
+    respuesta_correcta: str | None = None
+
+    @field_validator("pregunta")
+    @classmethod
+    def no_vacia(cls, v: str) -> str:
+        limpio = " ".join(v.split())
+        if not limpio:
+            raise ValueError("La pregunta no puede estar vacía")
+        return limpio
+
+    @field_validator("categoria")
+    @classmethod
+    def categoria_no_vacia(cls, v: str) -> str:
+        limpio = " ".join(v.split())
+        if not limpio:
+            raise ValueError("Elige o escribe una categoría")
+        return limpio
+
+
+class PreguntaFiltroOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    pregunta: str
+    tipo_respuesta: str
+    opciones: list[str] | None
+    categoria: str | None = None
+    es_eliminatoria: bool
+    respuesta_correcta: str | None
+    activo: bool = True
+    # Cuántos cargos la usan: ayuda a elegir la que ya está establecida en vez de crear otra.
+    usos: int = 0
+    # 0 a 1. Solo viene al buscar: cuánto se parece a lo que se escribió.
+    similitud: float | None = None
+
+
+class PreguntaFiltroDelCargo(BaseModel):
+    """Atar (o reordenar) en un cargo una pregunta que ya existe en el catálogo."""
+
+    pregunta_filtro_id: int
+
+
+class GenerarPerfilCargoPayload(BaseModel):
+    nombre_cargo: str = Field(min_length=1)
+
+
 class CargoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -144,24 +205,5 @@ class CargoOut(BaseModel):
     experiencia_cargos_similares: bool
     experiencia_interna_otros_cargos: bool
     competencias: list[CompetenciaDelCargoOut] = []
+    preguntas_filtro: list[PreguntaFiltroOut] = []
     activo: bool
-
-
-class PreguntaFiltroCreate(BaseModel):
-    pregunta: str
-    tipo_respuesta: TipoRespuesta
-    opciones: list[str] | None = None
-    es_eliminatoria: bool = False
-    respuesta_correcta: str | None = None
-
-
-class PreguntaFiltroOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    cargo_id: int
-    pregunta: str
-    tipo_respuesta: str
-    opciones: list[str] | None
-    es_eliminatoria: bool
-    respuesta_correcta: str | None

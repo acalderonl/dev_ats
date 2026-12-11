@@ -43,8 +43,11 @@ USERINFO = "https://api.linkedin.com/v2/userinfo"
 POSTS = "https://api.linkedin.com/rest/posts"
 IMAGENES = "https://api.linkedin.com/rest/images"
 
-# LinkedIn versiona por mes. Subirla es un cambio consciente, no automático.
-VERSION_API = "202410"
+# LinkedIn versiona por mes y sostiene cada una ~1 año: subirla es un cambio
+# consciente, no automático, pero hay que acordarse de hacerlo antes de que la vieja
+# expire (si no, LinkedIn empieza a devolver 426 Upgrade Required / NONEXISTENT_VERSION
+# en vez de publicar).
+VERSION_API = "202609"
 SCOPES = "openid profile w_member_social"
 
 CABECERAS_BASE = {

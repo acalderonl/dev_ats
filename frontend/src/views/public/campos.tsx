@@ -9,6 +9,7 @@
 import { useId } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { MESES, anios } from '@/lib/catalogosDelFormulario'
+import type { PreguntaFiltro } from '@/types'
 
 const CLASES_DE_CAMPO =
   'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:bg-slate-50 disabled:text-slate-400'
@@ -302,5 +303,120 @@ export function BotonAnadir({ texto, onClick }: { texto: string; onClick: () => 
     >
       <Plus size={15} /> {texto}
     </button>
+  )
+}
+
+/** Una pregunta filtro de la vacante, con el control que corresponde a su tipo —no
+ * un input genérico para todas—: numérica admite solo positivos, sí/no es un par de
+ * botones (no texto libre), texto libre tiene tope de 100 caracteres, opción única
+ * es un radio por alternativa y opción múltiple un checklist que deja marcar varias.
+ * `valor` guarda la opción múltiple como texto unido por ", " —igual que como se
+ * escriben las opciones al crearla—, para no cambiar el contrato con el backend. */
+export function PreguntaDeFiltro({
+  pregunta: p,
+  valor,
+  onChange,
+}: {
+  pregunta: PreguntaFiltro
+  valor: string
+  onChange: (valor: string) => void
+}) {
+  const id = useId()
+  const opciones = p.opciones ?? []
+  const seleccionMultiple = valor ? valor.split(', ').filter(Boolean) : []
+
+  function alternarOpcionMultiple(opcion: string) {
+    const siguiente = seleccionMultiple.includes(opcion)
+      ? seleccionMultiple.filter((o) => o !== opcion)
+      : [...seleccionMultiple, opcion]
+    onChange(siguiente.join(', '))
+  }
+
+  return (
+    <div>
+      <Etiqueta texto={p.pregunta} para={id} />
+
+      {p.tipo_respuesta === 'numero' && (
+        <input
+          id={id}
+          type="number"
+          min={0}
+          inputMode="numeric"
+          value={valor}
+          onKeyDown={(e) => {
+            if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault()
+          }}
+          onChange={(e) => onChange(e.target.value === '' ? '' : String(Math.max(0, Number(e.target.value))))}
+          className={CLASES_DE_CAMPO}
+        />
+      )}
+
+      {p.tipo_respuesta === 'booleano' && (
+        <div className="flex gap-2">
+          {['Sí', 'No'].map((opcion) => (
+            <button
+              key={opcion}
+              type="button"
+              onClick={() => onChange(opcion)}
+              className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                valor === opcion
+                  ? 'border-brand-500 bg-brand-50 text-brand-700'
+                  : 'border-slate-300 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {opcion}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {p.tipo_respuesta === 'texto' && (
+        <>
+          <input
+            id={id}
+            type="text"
+            maxLength={100}
+            value={valor}
+            onChange={(e) => onChange(e.target.value)}
+            className={CLASES_DE_CAMPO}
+          />
+          <p className="mt-1 text-right text-xs text-slate-400">{valor.length}/100</p>
+        </>
+      )}
+
+      {p.tipo_respuesta === 'unica' && (
+        <div className="space-y-1.5">
+          {opciones.map((o) => (
+            <label key={o} className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <input
+                type="radio"
+                name={id}
+                checked={valor === o}
+                onChange={() => onChange(o)}
+                className="h-4 w-4 border-slate-300 text-brand-600 focus:ring-brand-500"
+              />
+              {o}
+            </label>
+          ))}
+        </div>
+      )}
+
+      {p.tipo_respuesta === 'multiple' && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-slate-400">Puedes marcar más de una opción.</p>
+          {opciones.map((o) => (
+            <label key={o} className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={seleccionMultiple.includes(o)}
+                onChange={() => alternarOpcionMultiple(o)}
+                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+              />
+              {o}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

@@ -1,4 +1,5 @@
-"""Las tres listas del perfil del postulante: educación, idiomas y experiencia.
+"""Las listas del perfil del postulante: educación, idiomas, experiencia y formación
+complementaria.
 
 Antes vivían como JSONB dentro de `postulantes` (`formacion_superior`,
 `experiencia_laboral`). Pasan a tablas porque dejaron de ser un apunte y son datos
@@ -84,3 +85,26 @@ class PostulanteExperiencia(_FilaDePerfil):
     descripcion: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     postulante: Mapped["Postulante"] = relationship(back_populates="experiencia")  # noqa: F821
+
+
+class PostulanteFormacionComplementaria(_FilaDePerfil):
+    """Cursos, capacitaciones, talleres, diplomados u otra formación adicional:
+    paso 3 del formulario, debajo de educación formal. No sustituye a
+    `postulante_educacion` —aquella es títulos reglados— sino que la complementa."""
+
+    __tablename__ = "postulante_formacion_complementaria"
+
+    postulante_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("postulantes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tipo_formacion: Mapped[str] = mapped_column(String(50), nullable=False)
+    nombre_tematica: Mapped[str] = mapped_column(String(250), nullable=False)
+    institucion: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    numero_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fin_mes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fin_anio: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # El archivo en sí vive en `media_data/postulantes/`, igual que la foto y el CV:
+    # dato personal, se sirve con sesión.
+    certificado_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    postulante: Mapped["Postulante"] = relationship(back_populates="formacion_complementaria")  # noqa: F821

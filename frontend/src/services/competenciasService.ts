@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/lib/apiClient'
+import { apiDelete, apiGet, apiPost } from '@/lib/apiClient'
 import type { Competencia, GrupoPorClasificacion, TipoCompetencia } from '@/types'
 
 export const competenciasService = {
@@ -11,4 +11,6 @@ export const competenciasService = {
   /** Lo que ya piden otros cargos, agrupado por la clasificacion del cargo. */
   porClasificacion: (tipo: TipoCompetencia) =>
     apiGet<GrupoPorClasificacion[]>('/competencias/por-clasificacion', { params: { tipo } }),
+  /** Borra del catálogo compartido. Solo si ningún cargo la usa todavía. */
+  eliminar: (id: number) => apiDelete<void>(`/competencias/${id}`),
 }

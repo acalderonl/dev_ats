@@ -37,6 +37,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.middleware("http")
+async def sin_cache_en_la_api(request, call_next):
+    """Nada de lo que sirve la API se guarda en caché: ni el navegador, ni un proxy
+    de por medio, ni Cloudflare si algún día deja de estar en modo "solo DNS".
+
+    Lo que motivó esto: una vacante que ya no estaba vencida seguía mostrando "ha
+    expirado" después de desplegar el arreglo, porque la respuesta anterior (un 410
+    de verdad, de antes del despliegue) quedó guardada en el camino. Una API que
+    cambia con cada postulación no debería poder quedarse vieja en ningún punto
+    entre el servidor y la pantalla.
+    """
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 app.include_router(api_router, prefix="/api/v1")
 
 # Fuera de /api/v1 a proposito: es una URL que se pega en LinkedIn o se manda por

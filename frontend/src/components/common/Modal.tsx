@@ -8,6 +8,7 @@ export function Modal({
   title,
   children,
   wide,
+  ancho,
   confirmarCierre,
 }: {
   open: boolean
@@ -15,6 +16,9 @@ export function Modal({
   title: string
   children: ReactNode
   wide?: boolean
+  /** Clase Tailwind de ancho máximo (p. ej. `max-w-5xl`), para cuando ni `wide` es
+   *  suficiente. Si se pasa, reemplaza a `wide` en vez de combinarse con él. */
+  ancho?: string
   /**
    * Texto de la pregunta de seguridad. Si se pasa (y no es `false`), cerrar —con la X
    * o haciendo clic fuera— pregunta antes en vez de cerrar directamente.
@@ -50,7 +54,7 @@ export function Modal({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-slate-900/40" onClick={intentarCerrar} />
       <div
-        className={`relative z-10 flex max-h-[90vh] w-full ${wide ? 'max-w-2xl' : 'max-w-md'} flex-col overflow-hidden rounded-xl bg-white shadow-xl`}
+        className={`relative z-10 flex max-h-[95vh] w-full ${ancho ?? (wide ? 'max-w-2xl' : 'max-w-md')} flex-col overflow-hidden rounded-xl bg-white shadow-xl`}
       >
         {/* La cabecera queda fuera del área que hace scroll: el título y la X no se mueven. */}
         <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-white px-5 py-4">

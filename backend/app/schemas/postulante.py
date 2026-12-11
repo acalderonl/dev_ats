@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 from app.schemas.cv_extraido import (
     EducacionExtraida,
     ExperienciaExtraida,
+    FormacionComplementaria,
     IdiomaExtraido,
     RedSocial,
 )
@@ -44,6 +45,20 @@ class CvParseadoOut(BaseModel):
     titulos: list[str] = []
     experiencia_laboral: list[ExperienciaLaboral] = []
     texto_extraido_parcial: str | None = None
+
+
+class VideoRespuesta(BaseModel):
+    """Una videorespuesta del paso 4 (solo vacantes internas): la pregunta fija que
+    se le hizo y lo que contestó, o que no contestó.
+
+    `video_url` es la ruta privada que devolvió `POST /public/video-respuesta` al
+    subir el video; si la persona omitió esta pregunta, se queda en `None` y
+    `omitida` en `True` — se registra que se saltó, no se inventa que no hubo paso.
+    """
+
+    pregunta: str
+    video_url: str | None = None
+    omitida: bool = False
 
 
 class PostularRequest(BaseModel):
@@ -88,8 +103,16 @@ class PostularRequest(BaseModel):
     educacion: list[EducacionExtraida] = []
     idiomas: list[IdiomaExtraido] = []
     experiencia: list[ExperienciaExtraida] = []
+    formacion_complementaria: list[FormacionComplementaria] = []
 
     respuestas_filtro: dict[str, str] = {}
+    # Paso 4, solo en vacantes internas. Vacío (o todas en `omitida: true`) es un
+    # resultado válido: el paso se puede saltar entero sin que afecte la postulación.
+    video_respuestas: list[VideoRespuesta] = []
+    # Obligatorio solo si el cargo exige algún nivel de educación con
+    # `requiere_documento`; lo valida el endpoint (necesita saber de qué vacante se
+    # trata), no este esquema.
+    documento_nivel_educacion_url: str | None = None
     origen: str = "Directo"
     # 'manual' o 'cv': queda guardado para saber si una ficha la revisó alguien o la
     # rellenó la lectura automática sin que nadie la mirara.
@@ -118,6 +141,10 @@ class IdiomaOut(IdiomaExtraido):
 
 
 class ExperienciaOut(ExperienciaExtraida):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class FormacionComplementariaOut(FormacionComplementaria):
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -154,6 +181,7 @@ class PostulanteOut(BaseModel):
     educacion: list[EducacionOut] = []
     idiomas: list[IdiomaOut] = []
     experiencia: list[ExperienciaOut] = []
+    formacion_complementaria: list[FormacionComplementariaOut] = []
 
     creado_en: datetime
 

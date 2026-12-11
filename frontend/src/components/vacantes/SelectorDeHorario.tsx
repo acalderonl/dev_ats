@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { Settings2 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { GestionJornadasModal } from './GestionJornadasModal'
 import type { Jornada } from '@/types'
 
 /**
@@ -27,6 +28,7 @@ export function SelectorDeHorario({
   horaSalida,
   onChange,
   puedeConfigurar,
+  onJornadasActualizadas,
 }: {
   jornadas: Jornada[]
   jornadaHoras: string
@@ -34,7 +36,12 @@ export function SelectorDeHorario({
   horaSalida: string
   onChange: (cambios: { jornadaHoras?: string; horaEntrada?: string; horaSalida?: string }) => void
   puedeConfigurar: boolean
+  /** Para refrescar la lista del selector en cuanto se crea o se borra una jornada
+   * desde el modal, sin tener que cerrar y volver a abrir el formulario. */
+  onJornadasActualizadas: () => void
 }) {
+  const [gestionando, setGestionando] = useState(false)
+
   function elegirJornada(horas: string) {
     // Si ya había entrada, recalcular la salida con la jornada nueva.
     const salida = horas && horaEntrada ? sumarHoras(horaEntrada, Number(horas)) : horaSalida
@@ -54,13 +61,14 @@ export function SelectorDeHorario({
         <div className="mb-1 flex items-center justify-between">
           <label className="text-sm font-medium text-slate-700">Jornada</label>
           {puedeConfigurar && (
-            <Link
-              to="/configuracion"
+            <button
+              type="button"
+              onClick={() => setGestionando(true)}
               title="Administrar las jornadas"
               className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
             >
               <Settings2 size={15} />
-            </Link>
+            </button>
           )}
         </div>
         <select
@@ -77,7 +85,18 @@ export function SelectorDeHorario({
         </select>
         {activas.length === 0 && (
           <p className="mt-1 text-xs text-amber-600">
-            No hay jornadas configuradas{puedeConfigurar ? '. Créalas en Configuración.' : '.'}
+            No hay jornadas configuradas
+            {puedeConfigurar ? (
+              <>
+                .{' '}
+                <button type="button" onClick={() => setGestionando(true)} className="underline hover:text-amber-800">
+                  Créalas aquí
+                </button>
+                .
+              </>
+            ) : (
+              '.'
+            )}
           </p>
         )}
       </div>
@@ -106,6 +125,14 @@ export function SelectorDeHorario({
         <p className="text-xs text-slate-500">
           Calculada a partir de la jornada. Puedes corregirla si el horario tiene pausa.
         </p>
+      )}
+
+      {puedeConfigurar && (
+        <GestionJornadasModal
+          open={gestionando}
+          onClose={() => setGestionando(false)}
+          onCambio={onJornadasActualizadas}
+        />
       )}
     </div>
   )

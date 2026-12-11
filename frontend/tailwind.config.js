@@ -41,9 +41,24 @@ export default {
           '0%': { opacity: '0', transform: 'translateY(8px)', maxHeight: '0' },
           '100%': { opacity: '1', transform: 'translateY(0)', maxHeight: '28rem' },
         },
+        // Entrada de la landing pública: cada tarjeta/bloque sube un poco mientras
+        // aparece, en vez de aparecer de golpe.
+        apareceArriba: {
+          '0%': { opacity: '0', transform: 'translateY(18px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
+        // Las formas decorativas del encabezado de la landing: deriva lenta, no un
+        // rebote — es fondo, no debe competir por la atención.
+        flotar: {
+          '0%, 100%': { transform: 'translate(0, 0)' },
+          '50%': { transform: 'translate(0, -18px)' },
+        },
       },
       animation: {
         'desplegar-arriba': 'desplegarArriba 220ms ease-out',
+        'aparece-arriba': 'apareceArriba 600ms ease-out both',
+        flotar: 'flotar 9s ease-in-out infinite',
+        'flotar-lento': 'flotar 13s ease-in-out infinite',
       },
     },
   },

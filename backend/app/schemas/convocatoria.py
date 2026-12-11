@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.convocatoria import ESTADOS, ESTADOS_DEL_POST
 
@@ -20,7 +20,6 @@ class ConvocatoriaCreate(BaseModel):
     asunto: str | None = Field(default=None, max_length=200)
     post_cuerpo: str | None = None
     post_imagen_url: str | None = Field(default=None, max_length=500)
-    post_programado_para: datetime | None = None
 
     @field_validator("estado")
     @classmethod
@@ -28,12 +27,6 @@ class ConvocatoriaCreate(BaseModel):
         if v not in ESTADOS:
             raise ValueError(f"Estado inválido: {v}. Debe ser uno de {', '.join(ESTADOS)}")
         return v
-
-    @model_validator(mode="after")
-    def coherencia(self):
-        if self.post_programado_para and self.post_programado_para <= datetime.now(self.post_programado_para.tzinfo):
-            raise ValueError("La fecha de publicación programada ya pasó")
-        return self
 
 
 class ConvocatoriaOut(BaseModel):
@@ -49,7 +42,6 @@ class ConvocatoriaOut(BaseModel):
     asunto: str | None
     post_cuerpo: str | None
     post_imagen_url: str | None
-    post_programado_para: datetime | None
     post_estado: str
     post_publicado_en: datetime | None
     post_error: str | None
@@ -96,9 +88,9 @@ class VistaPreviaDelPost(BaseModel):
     cuerpo: str
     imagen_url: str | None
     enlace_para_postular: str
-    visibilidad: str
+    visible_publica: bool
+    visible_interna: bool
     destinatarios_internos: list[str]
-    programado_para: datetime | None
     caracteres: int
 
     tarjeta_titulo: str
@@ -122,6 +114,10 @@ class EnvioInternoOut(BaseModel):
 
 class WhatsAppShareOut(BaseModel):
     whatsapp_url: str
+    # La misma vista previa que se enseña antes de abrir WhatsApp, armada con el
+    # enlace de la tarjeta: lo que se ve aquí es lo que va dentro del mensaje, no una
+    # reconstrucción aparte con otro enlace.
+    previa: VistaPreviaDelPost
 
 
 class ParaCompartirEnLinkedIn(BaseModel):
@@ -132,3 +128,20 @@ class ParaCompartirEnLinkedIn(BaseModel):
     enlace_de_la_vacante: str
     url_del_compositor: str
     aviso: str
+
+
+class GenerarPostPayload(BaseModel):
+    tono: str
+
+
+class GenerarPostGenericoPayload(BaseModel):
+    """Para generar antes de que exista una convocatoria (al activar una vacante):
+    el texto base lo manda quien llama —lo que haya ahora mismo en el formulario—,
+    en vez de que el servidor lo busque en una convocatoria que todavía no existe."""
+
+    texto_base: str
+    tono: str
+
+
+class TextoDePostGenerado(BaseModel):
+    texto: str

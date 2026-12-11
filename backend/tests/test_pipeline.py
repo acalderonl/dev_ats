@@ -21,24 +21,18 @@ def _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, c
     return postulacion["id"]
 
 
-def test_no_puede_avanzar_sin_autorizacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
+def test_nace_directo_en_postulacion_revisada_y_avanza_sin_autorizar(
+    client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante
+):
+    """El paso de autorización manual quedó anulado (decisión del dueño,
+    2026-12-11): toda postulación entra directo al pipeline, ya revisada."""
     postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
 
-    response = client.patch(
-        f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
-        json={"estado_pipeline": "en_revision"},
-        headers=reclutador_headers,
-    )
-    assert response.status_code == 403
-
-
-def test_autorizar_y_avanzar_pipeline(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
-    postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
-
-    autorizar = client.post(f"/api/v1/postulaciones/{postulacion_id}/autorizar", headers=reclutador_headers)
-    assert autorizar.status_code == 200
-    assert autorizar.json()["estado_pipeline"] == "postulacion_revisada"
-    assert autorizar.json()["autorizado_por"] is not None
+    postulacion = client.get(
+        f"/api/v1/postulaciones/{postulacion_id}/detalle", headers=reclutador_headers
+    ).json()
+    assert postulacion["estado_pipeline"] == "postulacion_revisada"
+    assert postulacion["autorizado_por"] is None
 
     avanzar = client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
@@ -51,7 +45,6 @@ def test_autorizar_y_avanzar_pipeline(client, reclutador_headers, unique_suffix,
 
 def test_no_puede_retroceder_etapa(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
     postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
-    client.post(f"/api/v1/postulaciones/{postulacion_id}/autorizar", headers=reclutador_headers)
     client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
         json={"estado_pipeline": "preseleccionado"},
@@ -68,7 +61,6 @@ def test_no_puede_retroceder_etapa(client, reclutador_headers, unique_suffix, cr
 
 def test_puede_descartar_en_cualquier_momento(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
     postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
-    client.post(f"/api/v1/postulaciones/{postulacion_id}/autorizar", headers=reclutador_headers)
 
     descartar = client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
@@ -99,7 +91,6 @@ def test_registrar_evaluacion(
     client, reclutador_headers, entrevistador_headers, unique_suffix, crear_cargo, crear_vacante
 ):
     postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
-    client.post(f"/api/v1/postulaciones/{postulacion_id}/autorizar", headers=reclutador_headers)
 
     response = client.post(
         f"/api/v1/postulaciones/{postulacion_id}/evaluaciones",

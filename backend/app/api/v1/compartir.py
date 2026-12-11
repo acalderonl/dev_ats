@@ -39,18 +39,24 @@ def _origen(request: Request) -> str:
 
 
 def _resumen(convocatoria: Convocatoria) -> str:
-    """Una línea con lo que decide a alguien a pulsar: qué, cuánto y en qué horario."""
+    """Una línea con lo que decide a alguien a pulsar: qué, cuánto y en qué horario.
+
+    Respeta `campos_visibles`: lo que la vacante marcó como no visible no sale aquí
+    tampoco, aunque el dato exista para el equipo interno.
+    """
     vacante = convocatoria.vacante
+    visibles = vacante.campos_visibles or {}
     partes = []
-    if vacante.tipo_contrato:
+    if visibles.get("tipo_contrato", True) and vacante.tipo_contrato:
         partes.append(vacante.tipo_contrato.nombre)
-    if vacante.remuneracion is not None:
+    if visibles.get("remuneracion", True) and vacante.remuneracion is not None:
         partes.append(f"${vacante.remuneracion:,.2f}")
-    if vacante.hora_entrada and vacante.hora_salida:
+    if visibles.get("jornada", True) and vacante.hora_entrada and vacante.hora_salida:
         partes.append(f"{vacante.hora_entrada:%H:%M}–{vacante.hora_salida:%H:%M}")
 
     cabecera = " · ".join(partes)
-    cuerpo = " ".join((convocatoria.post_cuerpo or vacante.descripcion or "").split())
+    descripcion = convocatoria.post_cuerpo or (vacante.cargo.mision if vacante.cargo else None) or ""
+    cuerpo = " ".join(descripcion.split())
     texto = f"{cabecera}. {cuerpo}" if cabecera else cuerpo
     if len(texto) > LARGO_DE_LA_DESCRIPCION:
         texto = texto[: LARGO_DE_LA_DESCRIPCION - 1].rsplit(" ", 1)[0] + "…"
@@ -63,7 +69,10 @@ def pagina_para_compartir(slug: str, request: Request, db: Session = Depends(get
     # El slug es de la convocatoria: cada ronda tiene su propio enlace.
     convocatoria = db.scalar(
         select(Convocatoria)
-        .options(selectinload(Convocatoria.vacante).selectinload(Vacante.tipo_contrato))
+        .options(
+            selectinload(Convocatoria.vacante).selectinload(Vacante.tipo_contrato),
+            selectinload(Convocatoria.vacante).selectinload(Vacante.cargo),
+        )
         .where(Convocatoria.slug == slug)
     )
     if convocatoria is None:
@@ -77,14 +86,16 @@ def pagina_para_compartir(slug: str, request: Request, db: Session = Depends(get
         limite = limite.replace(tzinfo=timezone.utc)
     if (
         convocatoria.estado != "abierta"
-        or vacante.visibilidad == "interna"
+        or not vacante.visible_publica
         or not vacante.activa
         or limite < datetime.now(timezone.utc)
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Esta vacante no está disponible")
 
     origen = _origen(request)
-    destino = f"{origen}/postular/{convocatoria.slug}"
+    # Al detalle, no directo a subir el PDF: ahí se lee el descriptivo del cargo antes
+    # de postular, con su propio botón que ya lleva a `/postular/{slug}`.
+    destino = f"{origen}/vacantes/{convocatoria.slug}"
     titulo = f"{convocatoria.asunto or vacante.titulo} — ANAI"
     descripcion = _resumen(convocatoria)
     # Solo se anuncia imagen si la convocatoria tiene una de verdad. El escudo no sirve

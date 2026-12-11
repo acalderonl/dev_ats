@@ -1,4 +1,4 @@
-import { Plus, Settings, Trash2 } from 'lucide-react'
+import { FileCheck2, Plus, Settings, Trash2 } from 'lucide-react'
 import type { CatalogoItem, EstadoEducacion } from '@/types'
 import { MAXIMO_EDUCACION } from '@/types'
 
@@ -6,6 +6,8 @@ import { MAXIMO_EDUCACION } from '@/types'
 export interface FilaDeCatalogo {
   catalogo_id: number | null
   estado?: EstadoEducacion
+  /** Solo lo usa el nivel de educación: exige subir un documento al postular. */
+  requiere_documento?: boolean
 }
 
 /**
@@ -23,6 +25,7 @@ export function SelectorMultipleCatalogo({
   items,
   onGestionar,
   conEstado = false,
+  conDocumentoObligatorio = false,
   maximo = MAXIMO_EDUCACION,
   textoAgregar,
 }: {
@@ -34,6 +37,10 @@ export function SelectorMultipleCatalogo({
   onGestionar: () => void
   /** Añade el par Completa / En curso a cada fila (solo lo usa el nivel de educación). */
   conEstado?: boolean
+  /** Añade el interruptor "Exige documento" a cada fila (solo lo usa el nivel de
+   *  educación): si está activo, el formulario público exige subir el documento
+   *  que lo respalda. */
+  conDocumentoObligatorio?: boolean
   maximo?: number
   textoAgregar: string
 }) {
@@ -44,14 +51,22 @@ export function SelectorMultipleCatalogo({
     onChange(filas.map((f, i) => (i === indice ? { ...f, ...cambios } : f)))
   }
 
+  function filaVacia(): FilaDeCatalogo {
+    return {
+      catalogo_id: null,
+      ...(conEstado ? { estado: 'completa' as const } : {}),
+      ...(conDocumentoObligatorio ? { requiere_documento: false } : {}),
+    }
+  }
+
   function agregar() {
     if (alTope) return
-    onChange([...filas, { catalogo_id: null, ...(conEstado ? { estado: 'completa' as const } : {}) }])
+    onChange([...filas, filaVacia()])
   }
 
   function quitar(indice: number) {
     const restantes = filas.filter((_, i) => i !== indice)
-    onChange(restantes.length > 0 ? restantes : [{ catalogo_id: null, ...(conEstado ? { estado: 'completa' as const } : {}) }])
+    onChange(restantes.length > 0 ? restantes : [filaVacia()])
   }
 
   return (
@@ -78,50 +93,65 @@ export function SelectorMultipleCatalogo({
             (item) => (item.activo || item.id === fila.catalogo_id) && (!yaElegidos.includes(item.id) || item.id === fila.catalogo_id)
           )
           return (
-            <div key={i} className="flex gap-2">
-              <select
-                required={requerido && i === 0}
-                value={fila.catalogo_id ?? ''}
-                onChange={(e) => actualizar(i, { catalogo_id: e.target.value ? Number(e.target.value) : null })}
-                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-              >
-                <option value="">Selecciona...</option>
-                {disponibles.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.nombre}
-                    {!item.activo ? ' (inactivo)' : ''}
-                  </option>
-                ))}
-              </select>
-
-              {conEstado && (
-                <div className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300">
-                  {(['completa', 'en_curso'] as EstadoEducacion[]).map((estado) => (
-                    <button
-                      key={estado}
-                      type="button"
-                      onClick={() => actualizar(i, { estado })}
-                      className={`px-3 py-2 text-xs font-medium transition-colors ${
-                        fila.estado === estado
-                          ? 'bg-brand-600 text-white'
-                          : 'bg-white text-slate-500 hover:bg-slate-50'
-                      }`}
-                    >
-                      {estado === 'completa' ? 'Completa' : 'En curso'}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {filas.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => quitar(i)}
-                  title="Quitar"
-                  className="shrink-0 rounded-lg border border-slate-300 px-2 text-slate-300 transition-colors hover:bg-red-50 hover:text-red-600"
+            <div key={i} className="space-y-1.5">
+              <div className="flex gap-2">
+                <select
+                  required={requerido && i === 0}
+                  value={fila.catalogo_id ?? ''}
+                  onChange={(e) => actualizar(i, { catalogo_id: e.target.value ? Number(e.target.value) : null })}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
                 >
-                  <Trash2 size={15} />
-                </button>
+                  <option value="">Selecciona...</option>
+                  {disponibles.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.nombre}
+                      {!item.activo ? ' (inactivo)' : ''}
+                    </option>
+                  ))}
+                </select>
+
+                {conEstado && (
+                  <div className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300">
+                    {(['completa', 'en_curso'] as EstadoEducacion[]).map((estado) => (
+                      <button
+                        key={estado}
+                        type="button"
+                        onClick={() => actualizar(i, { estado })}
+                        className={`px-3 py-2 text-xs font-medium transition-colors ${
+                          fila.estado === estado
+                            ? 'bg-brand-600 text-white'
+                            : 'bg-white text-slate-500 hover:bg-slate-50'
+                        }`}
+                      >
+                        {estado === 'completa' ? 'Completa' : 'En curso'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {filas.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => quitar(i)}
+                    title="Quitar"
+                    className="shrink-0 rounded-lg border border-slate-300 px-2 text-slate-300 transition-colors hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+
+              {conDocumentoObligatorio && (
+                <label className="flex items-center gap-2 pl-1 text-xs text-slate-500">
+                  <input
+                    type="checkbox"
+                    checked={fila.requiere_documento ?? false}
+                    onChange={(e) => actualizar(i, { requiere_documento: e.target.checked })}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                  />
+                  <FileCheck2 size={13} className="text-slate-400" />
+                  Exige subir el documento que respalda este nivel
+                </label>
               )}
             </div>
           )

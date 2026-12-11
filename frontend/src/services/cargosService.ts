@@ -1,5 +1,5 @@
-import { apiGet, apiPatch, apiPost, apiPut } from '@/lib/apiClient'
-import type { Actividad, Cargo, EstadoEducacion, ExperienciaRequerida } from '@/types'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/lib/apiClient'
+import type { Actividad, Cargo, EstadoEducacion, ExperienciaRequerida, PreguntaFiltro } from '@/types'
 
 export interface CargoCreate {
   nombre_id: number
@@ -18,11 +18,26 @@ export interface CargoCreate {
   competencias: { competencia_id: number; requerido: boolean; deseado: boolean }[]
 }
 
+export interface PerfilCargoGenerado {
+  mision: string | null
+  actividades: string[]
+  experiencia_requerida: ExperienciaRequerida | null
+}
+
 export const cargosService = {
   list: () => apiGet<Cargo[]>('/cargos'),
+  generarPerfil: (nombreCargo: string) =>
+    apiPost<PerfilCargoGenerado>('/cargos/generar-perfil', { nombre_cargo: nombreCargo }),
   create: (data: CargoCreate) => apiPost<Cargo>('/cargos', data),
   update: (id: number, data: CargoCreate) => apiPut<Cargo>(`/cargos/${id}`, data),
   toggleActivo: (id: number) => apiPatch<Cargo>(`/cargos/${id}/toggle-activo`),
-  // La gestión de preguntas filtro ya no se hace desde Cargos. Los endpoints siguen vivos en
-  // el backend: el portal del candidato lee las preguntas al abrir una vacante.
+
+  // Preguntas filtro: catálogo compartido (ver `preguntasFiltroService`), atado aquí
+  // por cargo. Se maneja desde el formulario de Nueva Vacante, justo después de la
+  // imagen, porque ahí es donde se sabe a qué cargo se le están armando las preguntas.
+  listarPreguntasFiltro: (cargoId: number) => apiGet<PreguntaFiltro[]>(`/cargos/${cargoId}/preguntas-filtro`),
+  agregarPreguntaFiltro: (cargoId: number, preguntaFiltroId: number) =>
+    apiPost<PreguntaFiltro>(`/cargos/${cargoId}/preguntas-filtro`, { pregunta_filtro_id: preguntaFiltroId }),
+  quitarPreguntaFiltro: (cargoId: number, preguntaFiltroId: number) =>
+    apiDelete<void>(`/cargos/${cargoId}/preguntas-filtro/${preguntaFiltroId}`),
 }

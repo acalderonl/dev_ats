@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import get_db
@@ -11,7 +11,7 @@ from app.models.clasificacion_cargo import ClasificacionCargo
 from app.models.competencia import CargoCompetencia, Competencia
 from app.models.departamento import Departamento
 from app.models.nombre_cargo import NombreCargo
-from app.models.pregunta_filtro import PreguntaFiltro
+from app.models.pregunta_filtro import CargoPreguntaFiltro, PreguntaFiltro
 from app.models.usuario import Usuario
 from app.schemas.cargo import (
     CargoCreate,
@@ -19,9 +19,11 @@ from app.schemas.cargo import (
     CompetenciaDelCargoOut,
     ItemDeEducacionOut,
     NivelDelCargoOut,
-    PreguntaFiltroCreate,
+    GenerarPerfilCargoPayload,
+    PreguntaFiltroDelCargo,
     PreguntaFiltroOut,
 )
+from app.services import ia_texto_service
 
 router = APIRouter()
 
@@ -36,6 +38,7 @@ def _con_catalogos(query):
         selectinload(Cargo.titulos).selectinload(CargoTitulo.titulo),
         selectinload(Cargo.areas_academicas).selectinload(CargoAreaAcademica.area),
         selectinload(Cargo.competencias).selectinload(CargoCompetencia.competencia),
+        selectinload(Cargo.preguntas_filtro).selectinload(CargoPreguntaFiltro.pregunta_filtro),
     )
 
 
@@ -53,7 +56,12 @@ def _a_salida(cargo: Cargo) -> CargoOut:
         mision=cargo.mision,
         actividades=cargo.actividades,
         niveles_educacion=[
-            NivelDelCargoOut(nivel_id=n.nivel_id, estado=n.estado, nombre=n.nivel.nombre)
+            NivelDelCargoOut(
+                nivel_id=n.nivel_id,
+                estado=n.estado,
+                requiere_documento=n.requiere_documento,
+                nombre=n.nivel.nombre,
+            )
             for n in cargo.niveles_educacion
         ],
         titulos=[ItemDeEducacionOut(id=t.titulo_id, nombre=t.titulo.nombre) for t in cargo.titulos],
@@ -73,6 +81,7 @@ def _a_salida(cargo: Cargo) -> CargoOut:
             )
             for cc in cargo.competencias
         ],
+        preguntas_filtro=[PreguntaFiltroOut.model_validate(cpf.pregunta_filtro) for cpf in cargo.preguntas_filtro],
     )
 
 
@@ -143,11 +152,40 @@ def _guardar_educacion(db: Session, cargo_id: int, payload: CargoCreate) -> None
     db.query(CargoAreaAcademica).filter(CargoAreaAcademica.cargo_id == cargo_id).delete()
 
     for orden, nivel in enumerate(payload.niveles_educacion):
-        db.add(CargoNivelEducacion(cargo_id=cargo_id, nivel_id=nivel.nivel_id, estado=nivel.estado, orden=orden))
+        db.add(
+            CargoNivelEducacion(
+                cargo_id=cargo_id,
+                nivel_id=nivel.nivel_id,
+                estado=nivel.estado,
+                requiere_documento=nivel.requiere_documento,
+                orden=orden,
+            )
+        )
     for orden, titulo_id in enumerate(payload.titulos_ids):
         db.add(CargoTitulo(cargo_id=cargo_id, titulo_id=titulo_id, orden=orden))
     for orden, area_id in enumerate(payload.areas_academicas_ids):
         db.add(CargoAreaAcademica(cargo_id=cargo_id, area_id=area_id, orden=orden))
+
+
+@router.post("/generar-perfil", response_model=ia_texto_service.PerfilCargoGenerado)
+def generar_perfil(
+    payload: GenerarPerfilCargoPayload,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> ia_texto_service.PerfilCargoGenerado:
+    """Un borrador de misión, actividades y experiencia requerida, a partir solo del
+    nombre del cargo. Es punto de partida para editar, no un cargo terminado."""
+    try:
+        return ia_texto_service.generar_perfil_de_cargo(db, payload.nombre_cargo)
+    except ia_texto_service.GeneracionNoConfigurada as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Configura una clave de OpenRouter o Claude en Configuración para usar esto.",
+        ) from error
+    except ia_texto_service.GeneracionFallida as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo generar el perfil: {error}"
+        ) from error
 
 
 @router.post("", response_model=CargoOut, status_code=status.HTTP_201_CREATED)
@@ -213,34 +251,61 @@ def alternar_estado_cargo(
 
 @router.get("/{cargo_id}/preguntas-filtro", response_model=list[PreguntaFiltroOut])
 def listar_preguntas(cargo_id: int, db: Session = Depends(get_db)) -> list[PreguntaFiltroOut]:
+    """Las preguntas filtro de este cargo, en el orden en que se agregaron."""
     _cargo_completo(db, cargo_id)
-    return db.scalars(select(PreguntaFiltro).where(PreguntaFiltro.cargo_id == cargo_id)).all()
+    preguntas = db.scalars(
+        select(PreguntaFiltro)
+        .join(CargoPreguntaFiltro, CargoPreguntaFiltro.pregunta_filtro_id == PreguntaFiltro.id)
+        .where(CargoPreguntaFiltro.cargo_id == cargo_id)
+        .order_by(CargoPreguntaFiltro.orden)
+    ).all()
+    return [PreguntaFiltroOut.model_validate(p) for p in preguntas]
 
 
 @router.post("/{cargo_id}/preguntas-filtro", response_model=PreguntaFiltroOut, status_code=status.HTTP_201_CREATED)
-def crear_pregunta(
+def agregar_pregunta(
     cargo_id: int,
-    payload: PreguntaFiltroCreate,
+    payload: PreguntaFiltroDelCargo,
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_roles("super_admin", "reclutador")),
 ) -> PreguntaFiltroOut:
+    """Ata al cargo una pregunta que ya existe en el catálogo (ver `/preguntas-filtro` para
+    buscarla o crearla antes de llamar aquí). Repetirla en el mismo cargo no la duplica."""
     _cargo_completo(db, cargo_id)
 
-    pregunta = PreguntaFiltro(cargo_id=cargo_id, **payload.model_dump())
-    db.add(pregunta)
-    db.commit()
-    db.refresh(pregunta)
-    return pregunta
+    pregunta = db.get(PreguntaFiltro, payload.pregunta_filtro_id)
+    if pregunta is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La pregunta no existe en el catálogo")
+
+    existente = db.get(CargoPreguntaFiltro, (cargo_id, payload.pregunta_filtro_id))
+    if existente is None:
+        siguiente_orden = (
+            db.scalar(
+                select(func.coalesce(func.max(CargoPreguntaFiltro.orden), -1)).where(
+                    CargoPreguntaFiltro.cargo_id == cargo_id
+                )
+            )
+            + 1
+        )
+        db.add(
+            CargoPreguntaFiltro(cargo_id=cargo_id, pregunta_filtro_id=payload.pregunta_filtro_id, orden=siguiente_orden)
+        )
+        db.commit()
+
+    return PreguntaFiltroOut.model_validate(pregunta)
 
 
-@router.delete("/preguntas-filtro/{pregunta_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_pregunta(
-    pregunta_id: int,
+@router.delete("/{cargo_id}/preguntas-filtro/{pregunta_filtro_id}", status_code=status.HTTP_204_NO_CONTENT)
+def quitar_pregunta(
+    cargo_id: int,
+    pregunta_filtro_id: int,
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_roles("super_admin", "reclutador")),
 ) -> None:
-    pregunta = db.get(PreguntaFiltro, pregunta_id)
-    if pregunta is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pregunta no encontrada")
-    db.delete(pregunta)
+    """Desata la pregunta de este cargo. La pregunta en sí sigue en el catálogo, para que
+    otros cargos que la usen (o quieran usarla) no se vean afectados."""
+    vinculo = db.get(CargoPreguntaFiltro, (cargo_id, pregunta_filtro_id))
+    if vinculo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Esta pregunta no está en el cargo")
+    db.delete(vinculo)
     db.commit()

@@ -17,9 +17,11 @@ RUN pip install --no-cache-dir --prefix=/instalado -r requirements.txt
 FROM python:3.12-slim
 
 # libpq5 es la biblioteca en tiempo de ejecución; libpq-dev (las cabeceras) solo hacía
-# falta para compilar. curl queda para el healthcheck del proveedor.
+# falta para compilar. curl queda para el healthcheck del proveedor. poppler-utils
+# trae pdftoppm/pdfinfo, que pdf2image necesita para convertir un CV en PDF a
+# imágenes (así lo lee OpenRouter, que no acepta un documento tal cual).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libpq5 curl \
+    && apt-get install -y --no-install-recommends libpq5 curl poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=dependencias /instalado /usr/local

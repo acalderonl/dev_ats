@@ -53,8 +53,8 @@ class Cargo(Base):
     competencias: Mapped[list["CargoCompetencia"]] = relationship(  # noqa: F821
         back_populates="cargo", cascade="all, delete-orphan"
     )
-    preguntas_filtro: Mapped[list["PreguntaFiltro"]] = relationship(  # noqa: F821
-        back_populates="cargo", cascade="all, delete-orphan"
+    preguntas_filtro: Mapped[list["CargoPreguntaFiltro"]] = relationship(  # noqa: F821
+        back_populates="cargo", cascade="all, delete-orphan", order_by="CargoPreguntaFiltro.orden"
     )
     vacantes: Mapped[list["Vacante"]] = relationship(back_populates="cargo")  # noqa: F821
 

@@ -28,11 +28,11 @@ def test_la_pagina_trae_las_etiquetas_con_los_datos_de_la_vacante(client, unique
     assert 'property="og:title"' in html
     assert "Buscamos analista" in html
     assert 'property="og:description"' in html
-    # El enlace canónico lleva al formulario de verdad, no a esta página puente.
-    assert f"/postular/{vacante['slug']}" in html
+    # El enlace canónico lleva al detalle de la vacante, no a esta página puente.
+    assert f"/vacantes/{vacante['slug']}" in html
 
 
-def test_una_persona_acaba_en_el_formulario(client, unique_suffix, crear_cargo, crear_vacante):
+def test_una_persona_acaba_en_el_detalle_de_la_vacante(client, unique_suffix, crear_cargo, crear_vacante):
     """La página es para el rastreador, pero quien la abra no debe quedarse ahí."""
     vacante = _vacante_compartible(crear_cargo, crear_vacante, unique_suffix)
 
@@ -85,7 +85,8 @@ def test_una_vacante_interna_no_se_comparte(client, unique_suffix, crear_cargo, 
     vacante = crear_vacante(
         crear_cargo(unique_suffix)["id"],
         estado="abierta",
-        visibilidad="interna",
+        visible_publica=False,
+        visible_interna=True,
         destinatarios_internos=["alguien@empresa.com"],
     )
 
@@ -140,7 +141,8 @@ def test_una_vacante_interna_no_se_prepara(client, reclutador_headers, unique_su
     vacante = crear_vacante(
         crear_cargo(unique_suffix)["id"],
         estado="abierta",
-        visibilidad="interna",
+        visible_publica=False,
+        visible_interna=True,
         destinatarios_internos=["alguien@empresa.com"],
     )
 
@@ -149,7 +151,7 @@ def test_una_vacante_interna_no_se_prepara(client, reclutador_headers, unique_su
     )
 
     assert respuesta.status_code == 400
-    assert "interna" in respuesta.json()["detail"]
+    assert "pública" in respuesta.json()["detail"]
 
 
 def test_un_borrador_no_se_prepara(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):

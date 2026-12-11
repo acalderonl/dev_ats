@@ -77,4 +77,9 @@ class Postulante(Base):
     experiencia: Mapped[list["PostulanteExperiencia"]] = relationship(  # noqa: F821
         back_populates="postulante", cascade="all, delete-orphan", order_by="PostulanteExperiencia.orden"
     )
+    formacion_complementaria: Mapped[list["PostulanteFormacionComplementaria"]] = relationship(  # noqa: F821
+        back_populates="postulante",
+        cascade="all, delete-orphan",
+        order_by="PostulanteFormacionComplementaria.orden",
+    )
     postulaciones: Mapped[list["Postulacion"]] = relationship(back_populates="postulante")  # noqa: F821

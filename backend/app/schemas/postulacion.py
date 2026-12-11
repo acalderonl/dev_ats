@@ -4,6 +4,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.schemas.cargo import PreguntaFiltroOut
+from app.schemas.postulante import PostulanteOut, VideoRespuesta
+
 EstadoPipeline = Literal[
     "pendiente_autorizacion",
     "postulacion_revisada",
@@ -27,11 +30,15 @@ class PostulacionOut(BaseModel):
     vacante_id: UUID
     postulante_id: UUID
     respuestas_filtro: dict | None
+    video_respuestas: list[VideoRespuesta] = []
+    documento_nivel_educacion_url: str | None = None
     autorizado_por: UUID | None
     fecha_autorizacion: datetime | None
     estado_pipeline: str
     origen: str
     match_score: float | None
+    descartado_automatico: bool
+    rescatado: bool
     creado_en: datetime
     postulante_nombres: str
     postulante_apellidos: str
@@ -47,15 +54,45 @@ class PostulacionOut(BaseModel):
             vacante_id=convocatoria.vacante_id,
             postulante_id=postulacion.postulante_id,
             respuestas_filtro=postulacion.respuestas_filtro,
+            video_respuestas=postulacion.video_respuestas,
+            documento_nivel_educacion_url=postulacion.documento_nivel_educacion_url,
             autorizado_por=postulacion.autorizado_por,
             fecha_autorizacion=postulacion.fecha_autorizacion,
             estado_pipeline=postulacion.estado_pipeline,
             origen=postulacion.origen,
             match_score=float(postulacion.match_score) if postulacion.match_score is not None else None,
+            descartado_automatico=postulacion.descartado_automatico,
+            rescatado=postulacion.rescatado,
             creado_en=postulacion.creado_en,
             postulante_nombres=postulacion.postulante.nombres,
             postulante_apellidos=postulacion.postulante.apellidos,
             vacante_titulo=convocatoria.vacante.titulo,
+        )
+
+
+class PostulacionDetalleOut(PostulacionOut):
+    """El panel lateral del candidato: lo mismo que `PostulacionOut` más su perfil
+    completo (para Nombres/Género/Edad/Formación/Experiencia/CV) y las preguntas
+    filtro del cargo, para poder mostrar junto a cada una la respuesta que está en
+    `respuestas_filtro` (que solo guarda el id de la pregunta, no su texto)."""
+
+    postulante: PostulanteOut
+    acepto_privacidad_en: datetime | None = None
+    preguntas_filtro: list[PreguntaFiltroOut] = []
+    # Lo último que se generó, si alguna vez se generó. `None` es "nunca se pidió",
+    # no "se intentó y no encontró nada".
+    analisis_ia: dict | None = None
+
+    @classmethod
+    def from_orm_enriquecido(cls, postulacion) -> "PostulacionDetalleOut":
+        base = PostulacionOut.from_orm_enriquecido(postulacion)
+        cargo = postulacion.convocatoria.vacante.cargo
+        return cls(
+            **base.model_dump(),
+            postulante=PostulanteOut.model_validate(postulacion.postulante),
+            acepto_privacidad_en=postulacion.postulante.acepto_privacidad_en,
+            preguntas_filtro=[PreguntaFiltroOut.model_validate(cpf.pregunta_filtro) for cpf in cargo.preguntas_filtro],
+            analisis_ia=postulacion.analisis_ia,
         )
 
 

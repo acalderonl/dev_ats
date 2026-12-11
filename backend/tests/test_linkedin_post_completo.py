@@ -6,14 +6,17 @@ que se hacía— la tarjeta sale sin puesto, sin descripción y sin imagen. Esta
 fijan que el título, la descripción y la miniatura viajan de verdad.
 """
 
+import asyncio
+import io
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from fastapi import UploadFile
 
 from app.core.database import SessionLocal
 from app.models.vacante import TokenLinkedIn
-from app.services import configuracion_service, linkedin_service
+from app.services import almacenamiento_service, configuracion_service, linkedin_service
 
 UN_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
@@ -40,15 +43,13 @@ def cuenta_conectada(client, reclutador_headers):
 
 
 @pytest.fixture
-def imagen_en_disco(tmp_path, monkeypatch):
-    """Una imagen de verdad en el volumen, porque la subida lee los bytes del archivo."""
-    from app.core.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
-    carpeta = tmp_path / "posts"
-    carpeta.mkdir()
-    (carpeta / "x.png").write_bytes(UN_PNG)
-    return "/api/v1/media/posts/x.png"
+def imagen_en_disco(unique_suffix):
+    """Una imagen de verdad en MinIO, porque la subida lee los bytes del objeto."""
+    return asyncio.run(
+        almacenamiento_service.guardar_imagen_de_post(
+            UploadFile(file=io.BytesIO(UN_PNG), filename=f"{unique_suffix}.png")
+        )
+    )
 
 
 @pytest.fixture
@@ -76,7 +77,12 @@ def test_se_manda_titulo_y_descripcion_de_la_tarjeta(
     client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante, cuenta_conectada, espiar_publicacion
 ):
     """Sin esto la tarjeta sale desnuda: LinkedIn no lee la URL para rellenarla."""
-    vacante = crear_vacante(crear_cargo(unique_suffix)["id"], estado="abierta", asunto="Buscamos analista")
+    vacante = crear_vacante(
+        crear_cargo(unique_suffix)["id"],
+        estado="abierta",
+        asunto="Buscamos analista",
+        post_cuerpo="Únete a nuestro equipo de reclutamiento.",
+    )
 
     _publicar(client, reclutador_headers, vacante)
 
@@ -261,27 +267,38 @@ def test_una_vacante_sin_post_no_se_puede_borrar_de_linkedin(
 # ------------------------------------------- La vista previa sin guardar
 
 
-def _borrador(cargo_id: int, **extra) -> dict:
-    """Un formulario a medias. Lo que es del ciclo va dentro de `primera_convocatoria`."""
-    ciclo = {"fecha_limite": "2027-01-01T00:00:00Z"}
-    for campo in ("asunto", "post_cuerpo", "post_imagen_url", "estado"):
-        if campo in extra:
-            ciclo[campo] = extra.pop(campo)
-    return {
-        "cargo_id": cargo_id,
-        "descripcion": "Buscamos a alguien con ganas",
-        "primera_convocatoria": ciclo,
-        **extra,
-    }
-
-
-def test_se_puede_ver_el_post_sin_haber_guardado_la_vacante(client, reclutador_headers, unique_suffix, crear_cargo):
-    """Para ir armando el post hay que poder mirarlo antes de guardar nada."""
-    cargo = crear_cargo(unique_suffix)
+def test_se_puede_ver_el_post_sin_que_exista_la_vacante(client, reclutador_headers, unique_suffix, crear_cargo):
+    """Mientras se arma el formulario de condiciones, antes de pulsar «Crear Vacante»."""
+    cargo_id = crear_cargo(unique_suffix)["id"]
 
     cuerpo = client.post(
         "/api/v1/vacantes/vista-previa",
-        json=_borrador(cargo["id"], asunto="Vacante de prueba", remuneracion="900.00"),
+        json={"cargo_id": cargo_id, "remuneracion": "900.00"},
+        headers=reclutador_headers,
+    ).json()
+
+    assert "900.00" in cuerpo["cuerpo"]
+    assert "#Empleo" in cuerpo["cuerpo"]
+    assert "se-genera-al-guardar" in cuerpo["enlace_para_postular"]
+
+
+def test_la_vista_previa_sin_guardar_no_crea_nada(client, reclutador_headers, unique_suffix, crear_cargo):
+    """Mirar no es guardar: no debe aparecer ninguna vacante nueva en la lista."""
+    cargo_id = crear_cargo(unique_suffix)["id"]
+    antes = len(client.get("/api/v1/vacantes", headers=reclutador_headers).json())
+
+    client.post("/api/v1/vacantes/vista-previa", json={"cargo_id": cargo_id}, headers=reclutador_headers)
+
+    assert len(client.get("/api/v1/vacantes", headers=reclutador_headers).json()) == antes
+
+
+def test_se_puede_ver_el_post_antes_de_activar(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
+    """Para ir armando el post hay que poder mirarlo antes de activar la vacante."""
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"], sin_activar=True, remuneracion="900.00")
+
+    cuerpo = client.post(
+        f"/api/v1/vacantes/{vacante['id']}/vista-previa",
+        json={"fecha_limite": "2027-01-01T00:00:00Z", "asunto": "Vacante de prueba"},
         headers=reclutador_headers,
     ).json()
 
@@ -290,22 +307,31 @@ def test_se_puede_ver_el_post_sin_haber_guardado_la_vacante(client, reclutador_h
     assert "#Empleo" in cuerpo["cuerpo"]
 
 
-def test_la_vista_previa_sin_guardar_no_crea_la_vacante(client, reclutador_headers, unique_suffix, crear_cargo):
-    """Mirar no es guardar: una vacante a medias no debe quedarse en la lista."""
-    cargo = crear_cargo(unique_suffix)
-    antes = len(client.get("/api/v1/vacantes", headers=reclutador_headers).json())
+def test_la_vista_previa_no_crea_la_convocatoria(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
+    """Mirar no es guardar: la vacante sigue en borrador, sin convocatoria."""
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"], sin_activar=True)
 
-    client.post("/api/v1/vacantes/vista-previa", json=_borrador(cargo["id"]), headers=reclutador_headers)
+    client.post(
+        f"/api/v1/vacantes/{vacante['id']}/vista-previa",
+        json={"fecha_limite": "2027-01-01T00:00:00Z"},
+        headers=reclutador_headers,
+    )
 
-    assert len(client.get("/api/v1/vacantes", headers=reclutador_headers).json()) == antes
+    actualizada = next(
+        v for v in client.get("/api/v1/vacantes", headers=reclutador_headers).json() if v["id"] == vacante["id"]
+    )
+    assert actualizada["estado"] == "borrador"
+    assert actualizada["convocatoria_actual"] is None
 
 
-def test_el_enlace_dice_que_todavia_no_existe(client, reclutador_headers, unique_suffix, crear_cargo):
+def test_el_enlace_dice_que_todavia_no_existe(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
     """El `slug` lo pone el servidor al guardar; inventarse uno sería enseñar un enlace roto."""
-    cargo = crear_cargo(unique_suffix)
+    vacante = crear_vacante(crear_cargo(unique_suffix)["id"], sin_activar=True)
 
     cuerpo = client.post(
-        "/api/v1/vacantes/vista-previa", json=_borrador(cargo["id"]), headers=reclutador_headers
+        f"/api/v1/vacantes/{vacante['id']}/vista-previa",
+        json={"fecha_limite": "2027-01-01T00:00:00Z"},
+        headers=reclutador_headers,
     ).json()
 
     assert "se-genera-al-guardar" in cuerpo["enlace_para_postular"]

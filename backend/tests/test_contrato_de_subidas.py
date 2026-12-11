@@ -28,11 +28,21 @@ def test_la_imagen_del_post_se_sube_con_el_campo_file(client, reclutador_headers
     assert respuesta.json()["url"].endswith(".png")
 
 
+# Rutas que de verdad suben **varios** archivos a la vez (un lote), no uno. Esas no
+# usan `apiUpload` (un archivo, campo `file`) sino `apiUploadMuchos` (lib/apiClient.ts),
+# que manda su propio campo a propósito: no es el mismo descuido que esta prueba cazó
+# una vez, es una ruta distinta con una forma distinta.
+RUTAS_DE_LOTE = {
+    ("POST", "/api/v1/convocatorias/{convocatoria_id}/importaciones"): ["archivos"],
+}
+
+
 def test_todas_las_rutas_de_subida_usan_el_mismo_campo(client):
-    """Ninguna ruta que reciba un archivo puede llamar al campo de otra manera.
+    """Ninguna ruta de un solo archivo puede llamar a su campo de otra manera.
 
     Se lee del esquema de la propia aplicación, así que cubre también las rutas que
-    aún no existen cuando se escribe esto.
+    aún no existen cuando se escribe esto. Las de `RUTAS_DE_LOTE` son la única
+    excepción documentada: ver el comentario de arriba.
     """
     esquema = client.get("/openapi.json").json()
     MULTIPART = "multipart/form-data"
@@ -44,8 +54,9 @@ def test_todas_las_rutas_de_subida_usan_el_mismo_campo(client):
             if not cuerpo:
                 continue
             referencia = cuerpo["schema"].get("$ref", "").rsplit("/", 1)[-1]
-            propiedades = esquema["components"]["schemas"][referencia]["properties"]
-            if list(propiedades) != ["file"]:
-                discrepantes.append(f"{metodo.upper()} {ruta} -> {list(propiedades)}")
+            propiedades = list(esquema["components"]["schemas"][referencia]["properties"])
+            esperadas = RUTAS_DE_LOTE.get((metodo.upper(), ruta), ["file"])
+            if propiedades != esperadas:
+                discrepantes.append(f"{metodo.upper()} {ruta} -> {propiedades}")
 
     assert not discrepantes, "Estas rutas devolverán 422 al frontend: " + "; ".join(discrepantes)

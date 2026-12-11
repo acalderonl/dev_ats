@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from 'lucide-react'
+import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import type { CampoPersonalizado } from '@/types'
 
 const MAXIMO = 20
@@ -8,6 +8,10 @@ const MAXIMO = 20
  *
  * Las etiquetas no se pueden repetir —dos campos "Ciudad" harían ambigua la lectura
  * del post— y el aviso sale aquí, junto a la fila, en vez de esperar al guardado.
+ *
+ * Cada campo lleva su propio ojo: a diferencia de remuneración, jornada o tipo de
+ * contrato (que son fijos), estos los va inventando quien publica, así que no hay un
+ * interruptor único que tenga sentido para todos a la vez.
  */
 export function CamposPersonalizados({
   campos,
@@ -32,6 +36,7 @@ export function CamposPersonalizados({
     <div className="space-y-2">
       {campos.map((campo, indice) => {
         const repetida = etiquetaRepetida(indice)
+        const visible = campo.visible !== false
         return (
           <div key={indice} className="space-y-1">
             <div className="flex items-start gap-2">
@@ -53,6 +58,16 @@ export function CamposPersonalizados({
               />
               <button
                 type="button"
+                onClick={() => actualizar(indice, { visible: !visible })}
+                title={visible ? 'Sale en la publicación' : 'No sale en la publicación'}
+                className={`mt-1 flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  visible ? 'text-brand-600 hover:bg-brand-50' : 'text-slate-400 hover:bg-slate-100'
+                }`}
+              >
+                {visible ? <Eye size={15} /> : <EyeOff size={15} />}
+              </button>
+              <button
+                type="button"
                 onClick={() => onChange(campos.filter((_, i) => i !== indice))}
                 title="Quitar este campo"
                 className="mt-1 rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
@@ -71,7 +86,7 @@ export function CamposPersonalizados({
 
       <button
         type="button"
-        onClick={() => onChange([...campos, { etiqueta: '', valor: '' }])}
+        onClick={() => onChange([...campos, { etiqueta: '', valor: '', visible: true }])}
         disabled={campos.length >= MAXIMO}
         title={campos.length >= MAXIMO ? `Máximo ${MAXIMO} campos` : undefined}
         className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 py-2 text-sm text-slate-500 hover:border-brand-400 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-300 disabled:hover:text-slate-500"

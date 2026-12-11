@@ -37,14 +37,92 @@ services:
       # Sin valor por defecto a propósito: firma los JWT. Si falta, compose se niega
       # a levantar en vez de arrancar con una clave que cualquiera puede adivinar.
       SECRET_KEY: '${SECRET_KEY:?falta SECRET_KEY - copia .env.example a .env y genera uno con python -c "import secrets; print(secrets.token_urlsafe(48))"}'
+      ENTORNO: ${ENTORNO:-desarrollo}
+      ADMIN_INICIAL_EMAIL: ${ADMIN_INICIAL_EMAIL:-}
+      ADMIN_INICIAL_PASSWORD: ${ADMIN_INICIAL_PASSWORD:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-ats_minio_password}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
     volumes:
       - ./backend:/app
-      # Las imágenes de los posts viven aquí: sobreviven a `docker compose down`,
-      # no a `down -v`. Fuera del bind de ./backend para no acabar en git.
+      # Lo que ya hubiera en disco de antes de migrar a MinIO (ver
+      # `scripts/migrar_a_minio.py`). El backend ya no escribe aquí.
       - media_data:/app/media
     depends_on:
       db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: ats_redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Almacenamiento de archivos (imágenes de post, CV, foto y video de candidato):
+  # reemplaza el volumen de disco `media_data`. La consola web (9001) es solo para
+  # desarrollo, para poder mirar los buckets a mano.
+  # MinIO Inc. retiró `minio/minio` de Docker Hub en 2025 (requiere login incluso
+  # para tags antiguos); `bitnamilegacy/minio` sigue siendo público y expone los
+  # mismos puertos 9000/9001 y las mismas variables MINIO_ROOT_USER/PASSWORD.
+  minio:
+    image: bitnamilegacy/minio:latest
+    container_name: ats_minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-ats_minio_password}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Lee en segundo plano los archivos de una importación masiva de candidatos
+  # (app/tasks/importacion_tasks.py). Misma imagen que `backend`, pero sin servir
+  # HTTP: solo consume la cola de Redis.
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ats_celery_worker
+    restart: unless-stopped
+    user: root
+    command: celery -A app.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ats_user}:${POSTGRES_PASSWORD:-ats_password}@db:5432/${POSTGRES_DB:-ats_db}
+      SECRET_KEY: '${SECRET_KEY:?falta SECRET_KEY - copia .env.example a .env y genera uno con python -c "import secrets; print(secrets.token_urlsafe(48))"}'
+      ENTORNO: ${ENTORNO:-desarrollo}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-ats_minio_password}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
+    volumes:
+      - ./backend:/app
+      - media_data:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
 
   frontend:
@@ -75,3 +153,4 @@ services:
 volumes:
   postgres_data:
   media_data:
+  minio_data:

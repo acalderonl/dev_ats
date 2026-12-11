@@ -84,22 +84,15 @@ export function SimulacionDeRedSocial({ previa }: { previa: VistaPreviaDelPost }
           )}
         </div>
 
-        {/* La tarjeta del enlace. Sale de lo que se le manda a la red: si falta la
-            imagen aquí, también faltará allí. */}
-        <div className="border-y border-slate-200 bg-slate-50">
-          {previa.imagen_url ? (
-            <img src={previa.imagen_url} alt="" className="max-h-72 w-full object-cover" />
-          ) : (
-            <div className="flex h-24 items-center justify-center border-b border-slate-200 bg-slate-100 text-xs text-slate-400">
-              Sin imagen: la tarjeta saldrá solo con texto
-            </div>
-          )}
-          <div className="px-4 py-3">
-            <p className="line-clamp-2 text-sm font-semibold text-slate-900">{previa.tarjeta_titulo}</p>
-            <p className="line-clamp-2 text-xs text-slate-600">{previa.tarjeta_descripcion}</p>
-            <p className="mt-1 text-xs text-slate-400">{previa.tarjeta_dominio}</p>
+        {/* Solo la imagen: sale de lo que se le manda a la red, sin la leyenda de
+            título/descripción/dominio que iba debajo. */}
+        {previa.imagen_url ? (
+          <img src={previa.imagen_url} alt="" className="max-h-72 w-full border-y border-slate-200 object-cover" />
+        ) : (
+          <div className="flex h-24 items-center justify-center border-y border-slate-200 bg-slate-100 text-xs text-slate-400">
+            Sin imagen: la tarjeta saldrá solo con texto
           </div>
-        </div>
+        )}
 
         {/* Los botones son de adorno: están para que se vea el conjunto, no funcionan. */}
         <footer className="flex items-center justify-around px-2 py-1 text-xs font-medium text-slate-500">

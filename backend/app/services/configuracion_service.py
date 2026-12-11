@@ -9,11 +9,14 @@ Qué pasa si se rota `SECRET_KEY`: los secretos guardados dejan de poder descifr
 Configuración lo muestra como "no configurado" para que se vuelvan a introducir.
 """
 
+import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.configuracion import Configuracion
+
+OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
 
 # Clave -> es_secreto. Declarar las claves evita que un error de escritura cree una
 # entrada nueva en silencio y deje la verdadera sin tocar.
@@ -33,8 +36,11 @@ CLAVES = {
     "smtp_remitente": False,
     "smtp_password": True,
     "dominios_corporativos": False,
-    # Lectura automática del CV. El modelo es configurable para poder bajar a uno
-    # más barato si el volumen crece.
+    # Lectura automática del CV. Dos proveedores: OpenRouter (el de la institución,
+    # se prueba primero) y Claude directo (de respaldo). El modelo de cada uno es
+    # configurable para poder bajar a uno más barato si el volumen crece.
+    "openrouter_api_key": True,
+    "openrouter_modelo": False,
     "anthropic_api_key": True,
     "anthropic_modelo": False,
 }
@@ -119,3 +125,30 @@ def dominios_corporativos(db: Session) -> list[str]:
     """Dominios que cuentan como 'interno'. Sin configurar, no se restringe nada."""
     crudo = leer(db, "dominios_corporativos") or ""
     return [d.strip().lower().lstrip("@") for d in crudo.split(",") if d.strip()]
+
+
+def saldo_openrouter(db: Session) -> dict | None:
+    """Cuánto queda de la clave de OpenRouter, consultado en vivo a su API.
+
+    `GET /api/v1/key` acepta la clave normal (no hace falta una "management key"
+    aparte) y devuelve el límite y lo que queda; si la clave no tiene límite puesto
+    (paga por consumo libre), `limite`/`restante` vienen `None` — no es un error, es
+    que no hay techo que informar.
+
+    Devuelve `None` si no hay clave configurada o si OpenRouter no respondió bien: un
+    saldo que no se pudo consultar se calla, no se inventa.
+    """
+    clave = leer_secreto(db, "openrouter_api_key")
+    if not clave:
+        return None
+    try:
+        respuesta = httpx.get(OPENROUTER_KEY_URL, headers={"Authorization": f"Bearer {clave}"}, timeout=10.0)
+        respuesta.raise_for_status()
+        datos = respuesta.json().get("data") or {}
+    except (httpx.HTTPError, ValueError):
+        return None
+    return {
+        "usado": datos.get("usage"),
+        "limite": datos.get("limit"),
+        "restante": datos.get("limit_remaining"),
+    }

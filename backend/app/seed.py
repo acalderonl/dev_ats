@@ -17,7 +17,8 @@ from app.models.catalogos_educacion import AreaAcademica, NivelEducacion, Titulo
 from app.models.clasificacion_cargo import ClasificacionCargo
 from app.models.departamento import Departamento
 from app.models.nombre_cargo import NombreCargo
-from app.models.pregunta_filtro import PreguntaFiltro
+from app.core.utils import normalizar
+from app.models.pregunta_filtro import CargoPreguntaFiltro, PreguntaFiltro
 from app.models.rol import Rol
 from app.models.usuario import Usuario
 
@@ -280,16 +281,20 @@ def seed_demo_cargos(db: Session) -> None:
             )
         )
 
-        for pregunta, tipo, eliminatoria, respuesta in data["preguntas"]:
-            db.add(
-                PreguntaFiltro(
-                    cargo_id=cargo.id,
+        for orden, (pregunta, tipo, eliminatoria, respuesta) in enumerate(data["preguntas"]):
+            normalizada = normalizar(pregunta)[:300]
+            catalogo = db.scalar(select(PreguntaFiltro).where(PreguntaFiltro.pregunta_normalizada == normalizada))
+            if catalogo is None:
+                catalogo = PreguntaFiltro(
                     pregunta=pregunta,
+                    pregunta_normalizada=normalizada,
                     tipo_respuesta=tipo,
                     es_eliminatoria=eliminatoria,
                     respuesta_correcta=respuesta,
                 )
-            )
+                db.add(catalogo)
+                db.flush()
+            db.add(CargoPreguntaFiltro(cargo_id=cargo.id, pregunta_filtro_id=catalogo.id, orden=orden))
     db.commit()
 
 

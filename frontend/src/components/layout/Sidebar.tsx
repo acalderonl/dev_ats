@@ -6,8 +6,10 @@ import {
   KanbanSquare,
   Users,
   ClipboardCheck,
+  FileSearch,
   ShieldCheck,
   Building2,
+  RefreshCw,
   Settings,
   X,
 } from 'lucide-react'
@@ -21,14 +23,16 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ['super_admin', 'reclutador', 'entrevistador'] },
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['super_admin', 'reclutador', 'entrevistador'] },
   // Departamentos no tiene entrada propia: es donde se organizan los cargos, no un
   // módulo grande en sí mismo. Se entra desde un botón en Cargos.
   { to: '/cargos', label: 'Cargos', icon: Building2, roles: ['super_admin', 'reclutador'] },
   { to: '/vacantes', label: 'Vacantes', icon: Briefcase, roles: ['super_admin', 'reclutador'] },
+  { to: '/convocatorias', label: 'Convocatorias', icon: RefreshCw, roles: ['super_admin', 'reclutador'] },
   { to: '/pipeline', label: 'Pipeline', icon: KanbanSquare, roles: ['super_admin', 'reclutador'] },
   { to: '/contactos', label: 'Contactos', icon: Users, roles: ['super_admin', 'reclutador'] },
   { to: '/evaluaciones', label: 'Evaluaciones', icon: ClipboardCheck, roles: ['super_admin', 'reclutador', 'entrevistador'] },
+  { to: '/verificaciones', label: 'Verificaciones', icon: FileSearch, roles: ['super_admin', 'reclutador'] },
   { to: '/usuarios', label: 'Usuarios y Roles', icon: ShieldCheck, roles: ['super_admin'] },
   { to: '/configuracion', label: 'Configuración', icon: Settings, roles: ['super_admin'] },
 ]
@@ -64,7 +68,7 @@ export function Sidebar({
         <NavLink
           key={to}
           to={to}
-          end={to === '/'}
+          end={to === '/dashboard'}
           onClick={onCloseMobile}
           className={({ isActive }) =>
             clsx(
