@@ -28,9 +28,7 @@ def test_nace_directo_en_postulacion_revisada_y_avanza_sin_autorizar(
     2026-12-11): toda postulación entra directo al pipeline, ya revisada."""
     postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
 
-    postulacion = client.get(
-        f"/api/v1/postulaciones/{postulacion_id}/detalle", headers=reclutador_headers
-    ).json()
+    postulacion = client.get(f"/api/v1/postulaciones/{postulacion_id}/detalle", headers=reclutador_headers).json()
     assert postulacion["estado_pipeline"] == "postulacion_revisada"
     assert postulacion["autorizado_por"] is None
 
@@ -43,7 +41,14 @@ def test_nace_directo_en_postulacion_revisada_y_avanza_sin_autorizar(
     assert avanzar.json()["estado_pipeline"] == "entrevista"
 
 
-def test_no_puede_retroceder_etapa(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
+def test_puede_retroceder_entre_etapas_intermedias(
+    client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante
+):
+    """`estado_pipeline` solo marca en qué etapa está la postulación: un reclutador
+    puede corregir un arrastre equivocado moviéndola hacia atrás (pedido explícito
+    del dueño, 2026-12-22). Las únicas etapas de las que no se puede salir son
+    "contratado" y "descartado" (ver `test_no_se_puede_mover_desde_contratado` y
+    `test_puede_descartar_en_cualquier_momento`)."""
     postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
     client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
@@ -54,6 +59,23 @@ def test_no_puede_retroceder_etapa(client, reclutador_headers, unique_suffix, cr
     retroceso = client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
         json={"estado_pipeline": "en_revision"},
+        headers=reclutador_headers,
+    )
+    assert retroceso.status_code == 200
+    assert retroceso.json()["estado_pipeline"] == "en_revision"
+
+
+def test_no_se_puede_mover_desde_contratado(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante):
+    postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
+    client.patch(
+        f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
+        json={"estado_pipeline": "contratado"},
+        headers=reclutador_headers,
+    )
+
+    retroceso = client.patch(
+        f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
+        json={"estado_pipeline": "entrevista"},
         headers=reclutador_headers,
     )
     assert retroceso.status_code == 409

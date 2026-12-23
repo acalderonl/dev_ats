@@ -31,6 +31,7 @@ from app.schemas.cv_extraido import CvExtraidoOut
 from app.schemas.vacante import VacanteListaPublicaOut, VacantePublicaOut
 from app.services import almacenamiento_service, configuracion_service, extraccion_cv_service, scoring_service
 from app.services.cv_parser_service import parse_cv_upload
+from app.tasks import scoring_tasks
 
 router = APIRouter()
 
@@ -443,8 +444,15 @@ def postular(slug: str, payload: PostularRequest, db: Session = Depends(get_db))
         estado_pipeline="postulacion_revisada",
         origen=payload.origen,
     )
+    # Educación, experiencia, preguntas filtro y eliminatorias no necesitan IA: se
+    # calculan ya mismo, para que el reclutador no vea la postulación "en blanco".
+    # Conocimientos académicos queda sin resultado (`None`, inactivo) hasta que la
+    # tarea de Celery lea el CV con IA y recalcule — eso sí puede tardar lo que tarde
+    # ese proveedor, y no puede pasar en el mismo request del formulario público.
     scoring_service.calcular_match(postulacion, cargo=convocatoria.vacante.cargo, candidato=postulante)
     db.add(postulacion)
     db.commit()
     db.refresh(postulante)
+    if any(cc.competencia.tipo == "academico" for cc in convocatoria.vacante.cargo.competencias):
+        scoring_tasks.calcular_match_async.delay(str(postulacion.id))
     return postulante

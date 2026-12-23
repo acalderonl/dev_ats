@@ -474,6 +474,9 @@ export interface Postulacion {
   /** Un reclutador decidió quedarse con esta postulación a pesar del descarte
    *  automático. No pisa `descartado_automatico`: las dos marcas conviven. */
   rescatado: boolean
+  /** Un reclutador descartó a mano a alguien de "sugeridos", sin que el puntaje
+   *  automático tuviera nada que ver. Se puede deshacer en cualquier momento. */
+  descartado_manual: boolean
   creado_en: string
   postulante_nombres: string
   postulante_apellidos: string

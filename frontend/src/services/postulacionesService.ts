@@ -1,4 +1,4 @@
-import { apiGet, apiPatch, apiPost, apiUpload } from '@/lib/apiClient'
+import { apiDelete, apiGet, apiPatch, apiPost, apiUpload } from '@/lib/apiClient'
 import type { AnalisisIA, EstadoPipeline, Evaluacion, Postulacion, PostulacionDetalle, Verificacion } from '@/types'
 
 export const postulacionesService = {
@@ -9,6 +9,9 @@ export const postulacionesService = {
   preguntarSobreCandidato: (id: string, pregunta: string) =>
     apiPost<{ respuesta: string }>(`/postulaciones/${id}/analisis-ia/preguntar`, { pregunta }),
   rescatar: (id: string) => apiPost<Postulacion>(`/postulaciones/${id}/rescatar`),
+  descartarManual: (id: string) => apiPost<Postulacion>(`/postulaciones/${id}/descartar-manual`),
+  deshacerDescarteManual: (id: string) => apiDelete<Postulacion>(`/postulaciones/${id}/descartar-manual`),
+  borrarCompleto: (id: string) => apiDelete<void>(`/postulaciones/${id}`),
   cambiarEstado: (id: string, estado_pipeline: EstadoPipeline) =>
     apiPatch<Postulacion>(`/postulaciones/${id}/pipeline-status`, { estado_pipeline }),
   listEvaluaciones: (postulacionId: string) => apiGet<Evaluacion[]>(`/postulaciones/${postulacionId}/evaluaciones`),

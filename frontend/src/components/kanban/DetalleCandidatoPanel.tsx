@@ -11,6 +11,7 @@ import {
   Phone,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -68,6 +69,9 @@ export function DetalleCandidatoPanel() {
     fetchEvaluaciones,
     generarAnalisisIA,
     rescatarPostulacion,
+    descartarManualPostulacion,
+    deshacerDescarteManualPostulacion,
+    borrarPostulacionCompleta,
   } = useDataStore()
   const [visorAbierto, setVisorAbierto] = useState(false)
   const [visorDocumentoEducacionAbierto, setVisorDocumentoEducacionAbierto] = useState(false)
@@ -75,6 +79,8 @@ export function DetalleCandidatoPanel() {
   const [pestana, setPestana] = useState<Pestana>('perfil')
   const [generandoAnalisis, setGenerandoAnalisis] = useState(false)
   const [rescatando, setRescatando] = useState(false)
+  const [descartandoManual, setDescartandoManual] = useState(false)
+  const [borrando, setBorrando] = useState(false)
   const [pregunta, setPregunta] = useState('')
   const [conversacion, setConversacion] = useState<{ pregunta: string; respuesta: string }[]>([])
   const [preguntando, setPreguntando] = useState(false)
@@ -140,6 +146,52 @@ export function DetalleCandidatoPanel() {
       toast.error(errorMessage(err))
     } finally {
       setRescatando(false)
+    }
+  }
+
+  async function alternarDescarteManual() {
+    if (!p) return
+    const esDeshacer = p.descartado_manual
+    if (
+      !window.confirm(
+        esDeshacer
+          ? '¿Volver a mostrar a este candidato entre los sugeridos?'
+          : '¿Descartar a este candidato de "sugeridos"? Se puede deshacer en cualquier momento.'
+      )
+    )
+      return
+    setDescartandoManual(true)
+    try {
+      if (esDeshacer) {
+        await deshacerDescarteManualPostulacion(p.id)
+      } else {
+        await descartarManualPostulacion(p.id)
+      }
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setDescartandoManual(false)
+    }
+  }
+
+  async function borrarCandidato() {
+    if (!p) return
+    const nombre = `${p.postulante_nombres} ${p.postulante_apellidos}`
+    if (
+      !window.confirm(
+        `Esto borra a ${nombre} por completo de la base de datos: todas sus postulaciones, su perfil y sus ` +
+          'archivos (CV, foto, videos). No se puede deshacer, pero después podrá volver a postularse desde cero. ' +
+          '¿Continuar?'
+      )
+    )
+      return
+    setBorrando(true)
+    try {
+      await borrarPostulacionCompleta(p.id)
+      toast.success('Candidato borrado por completo')
+    } catch (err) {
+      toast.error(errorMessage(err))
+      setBorrando(false)
     }
   }
 
@@ -226,6 +278,29 @@ export function DetalleCandidatoPanel() {
                         {rescatando ? <Loader2 size={13} className="animate-spin" /> : 'Rescatar'}
                       </button>
                     ))}
+                  {p.estado_pipeline === 'postulacion_revisada' && (
+                    <button
+                      onClick={alternarDescarteManual}
+                      disabled={descartandoManual}
+                      className="rounded-md bg-white/10 px-2 py-1 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
+                    >
+                      {descartandoManual ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : p.descartado_manual ? (
+                        'Volver a sugeridos'
+                      ) : (
+                        'Descartar'
+                      )}
+                    </button>
+                  )}
+                  <button
+                    onClick={borrarCandidato}
+                    disabled={borrando}
+                    title="Borrar candidato por completo"
+                    className="rounded-md bg-white/10 p-1.5 text-red-200 hover:bg-red-500/30 hover:text-white disabled:opacity-50"
+                  >
+                    {borrando ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  </button>
                   <button
                     onClick={cerrarDetalleCandidato}
                     className="rounded-md p-1 text-brand-200 hover:bg-white/10 hover:text-white"

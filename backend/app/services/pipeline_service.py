@@ -7,8 +7,14 @@ hasta que alguien la autorizara a mano (ver migración `agregar_... ` que pasó 
 "postulacion_revisada" lo que hubiera quedado pendiente). El endpoint
 `POST /postulaciones/{id}/autorizar` se deja en el código por compatibilidad —ya no
 hace falta llamarlo, y no hay nada que cree postulaciones en ese estado—, pero el
-flujo normal ya no pasa por ahí. Se permite avanzar a cualquier etapa posterior o
-descartar en cualquier momento, pero no retroceder a una etapa anterior.
+flujo normal ya no pasa por ahí. `estado_pipeline` es solo una marca de en qué etapa
+está la postulación — no hay nada aparte que dependa del orden en que se pasó por
+ellas — así que se permite moverla a cualquiera de las etapas intermedias en
+cualquier sentido, adelante o atrás (pedido explícito del dueño, 2026-12-22: el
+reclutador puede equivocarse al arrastrar una tarjeta). Dos excepciones, por ser
+estados definitivos y no solo el último paso del orden: una vez "contratado" no se
+puede mover a ningún otro estado (cuenta contra el cupo de plazas de la vacante,
+ver `verificar_cupo_de_plazas`), y una vez "descartado" tampoco se puede reactivar.
 """
 
 from fastapi import HTTPException, status
@@ -55,13 +61,8 @@ def validate_transition(estado_actual: str, estado_destino: str) -> None:
         # migración no debe tumbar la petición con un 500.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Estado actual inválido")
 
-    indice_actual = ORDERED_STAGES.index(estado_actual)
-    indice_destino = ORDERED_STAGES.index(estado_destino)
-    if indice_destino < indice_actual:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="No se puede retroceder a una etapa anterior del pipeline",
-        )
+    # Entre el resto de etapas no hay restricción de orden: adelante o atrás, da
+    # igual (ver docstring del módulo).
 
 
 def verificar_cupo_de_plazas(db: Session, postulacion: Postulacion, estado_destino: str) -> None:

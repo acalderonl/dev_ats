@@ -211,9 +211,12 @@ def _extraer_via_anthropic(
 # --------------------------------------------------------------- OpenRouter
 
 
-def _paginas_del_pdf_a_imagenes(contenido: bytes) -> list[bytes]:
+def paginas_pdf_a_imagenes(contenido: bytes) -> list[bytes]:
     """OpenRouter, a diferencia de la API nativa de Claude, no acepta un PDF como
-    documento: solo imágenes. Cada página se convierte a JPEG, en orden."""
+    documento: solo imágenes. Cada página se convierte a JPEG, en orden.
+
+    Público (no `_privado`) porque `match_conocimientos_service` también lo usa: es
+    el mismo problema (mandarle un PDF a OpenRouter), no algo propio de leer un CV."""
     from pdf2image import convert_from_bytes
 
     imagenes = convert_from_bytes(contenido, dpi=200, first_page=1, last_page=MAXIMO_PAGINAS_PDF)
@@ -230,7 +233,7 @@ def _paginas_del_pdf_a_imagenes(contenido: bytes) -> list[bytes]:
 
 def _contenido_openrouter(contenido: bytes, *, tipo: str, texto: str | None, media_type: str | None) -> list[dict]:
     if tipo == "pdf":
-        paginas = _paginas_del_pdf_a_imagenes(contenido)
+        paginas = paginas_pdf_a_imagenes(contenido)
         bloques = [
             {
                 "type": "image_url",

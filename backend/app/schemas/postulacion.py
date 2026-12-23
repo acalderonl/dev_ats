@@ -39,6 +39,7 @@ class PostulacionOut(BaseModel):
     match_score: float | None
     descartado_automatico: bool
     rescatado: bool
+    descartado_manual: bool
     creado_en: datetime
     postulante_nombres: str
     postulante_apellidos: str
@@ -63,6 +64,7 @@ class PostulacionOut(BaseModel):
             match_score=float(postulacion.match_score) if postulacion.match_score is not None else None,
             descartado_automatico=postulacion.descartado_automatico,
             rescatado=postulacion.rescatado,
+            descartado_manual=postulacion.descartado_manual,
             creado_en=postulacion.creado_en,
             postulante_nombres=postulacion.postulante.nombres,
             postulante_apellidos=postulacion.postulante.apellidos,

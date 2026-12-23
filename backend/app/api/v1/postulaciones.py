@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.database import get_db
 from app.core.security import get_current_user, require_roles
 from app.models.cargo import Cargo
-from app.models.cargo_educacion import CargoAreaAcademica, CargoNivelEducacion, CargoTitulo
 from app.models.convocatoria import Convocatoria
 from app.models.pregunta_filtro import CargoPreguntaFiltro
 from app.models.postulacion import Postulacion
@@ -17,53 +16,24 @@ from app.models.usuario import Usuario
 from app.models.vacante import Vacante
 from app.schemas.analisis_ia import AnalisisIAOut, PreguntaSobreCandidato, RespuestaSobreCandidato
 from app.schemas.postulacion import PipelineStatusUpdate, PostulacionDetalleOut, PostulacionOut
-from app.services import analisis_ia_service, scoring_service, verificacion_service
+from app.services import analisis_ia_service, eliminacion_service, verificacion_service
 from app.services.pipeline_service import validate_transition, verificar_cupo_de_plazas
+from app.tasks import scoring_tasks
 
 router = APIRouter()
 
 
-def _opciones_de_match() -> list:
-    """Lo que hace falta para calcular `match_score` cuando una postulación todavía
-    no lo tiene: el nivel educativo y la experiencia del candidato, y lo que pide el
-    cargo (sus niveles exigidos, sus títulos/áreas académicas y sus preguntas filtro)."""
-    return [
-        selectinload(Postulacion.postulante).selectinload(Postulante.educacion),
-        selectinload(Postulacion.postulante).selectinload(Postulante.experiencia),
-        selectinload(Postulacion.convocatoria)
-        .selectinload(Convocatoria.vacante)
-        .selectinload(Vacante.cargo)
-        .selectinload(Cargo.niveles_educacion)
-        .selectinload(CargoNivelEducacion.nivel),
-        selectinload(Postulacion.convocatoria)
-        .selectinload(Convocatoria.vacante)
-        .selectinload(Vacante.cargo)
-        .selectinload(Cargo.titulos)
-        .selectinload(CargoTitulo.titulo),
-        selectinload(Postulacion.convocatoria)
-        .selectinload(Convocatoria.vacante)
-        .selectinload(Vacante.cargo)
-        .selectinload(Cargo.areas_academicas)
-        .selectinload(CargoAreaAcademica.area),
-        selectinload(Postulacion.convocatoria)
-        .selectinload(Convocatoria.vacante)
-        .selectinload(Vacante.cargo)
-        .selectinload(Cargo.preguntas_filtro)
-        .selectinload(CargoPreguntaFiltro.pregunta_filtro),
-    ]
-
-
-def _calcular_match_pendientes(db: Session, postulaciones: list[Postulacion]) -> None:
-    """Postulaciones viejas (de antes de este cálculo) o importadas en masa llegan
-    con `match_score` en `None`: se calcula aquí, una sola vez, la primera vez que se
-    piden. No es una tarea de fondo porque el cálculo es barato y ya se trajo todo lo
-    que hace falta en la misma consulta."""
+def _calcular_match_pendientes(postulaciones: list[Postulacion]) -> None:
+    """Postulaciones viejas (de antes de este cálculo), importadas en masa, o recién
+    postuladas llegan con `match_score` en `None`: se encola aquí, una vez por
+    postulación, la tarea que lo calcula (`scoring_tasks` abre su propia sesión y
+    carga lo que necesita — el factor de conocimientos académicos necesita leer el
+    CV con IA, así que ya no puede correr en este mismo request). Esto solo asegura
+    que quede encolada, no espera el resultado; la próxima vez que se pida esta
+    lista, si ya terminó, aparece."""
     pendientes = [p for p in postulaciones if p.match_score is None]
-    if not pendientes:
-        return
     for p in pendientes:
-        scoring_service.calcular_match(p, cargo=p.convocatoria.vacante.cargo, candidato=p.postulante)
-    db.commit()
+        scoring_tasks.calcular_match_async.delay(str(p.id))
 
 
 @router.get("", response_model=list[PostulacionOut])
@@ -76,7 +46,6 @@ def listar_postulaciones(
     query = select(Postulacion).options(
         selectinload(Postulacion.postulante),
         selectinload(Postulacion.convocatoria).selectinload(Convocatoria.vacante),
-        *_opciones_de_match(),
     )
     # Se filtra por vacante, no por ronda: el pipeline mira el puesto entero.
     if vacante_id is not None:
@@ -84,7 +53,7 @@ def listar_postulaciones(
     if estado_pipeline is not None:
         query = query.where(Postulacion.estado_pipeline == estado_pipeline)
     postulaciones = db.scalars(query.order_by(Postulacion.creado_en.desc())).all()
-    _calcular_match_pendientes(db, postulaciones)
+    _calcular_match_pendientes(postulaciones)
     return [PostulacionOut.from_orm_enriquecido(p) for p in postulaciones]
 
 
@@ -116,21 +85,6 @@ def _opciones_de_detalle() -> list:
         .selectinload(Vacante.cargo)
         .selectinload(Cargo.preguntas_filtro)
         .selectinload(CargoPreguntaFiltro.pregunta_filtro),
-        selectinload(Postulacion.convocatoria)
-        .selectinload(Convocatoria.vacante)
-        .selectinload(Vacante.cargo)
-        .selectinload(Cargo.niveles_educacion)
-        .selectinload(CargoNivelEducacion.nivel),
-        selectinload(Postulacion.convocatoria)
-        .selectinload(Convocatoria.vacante)
-        .selectinload(Vacante.cargo)
-        .selectinload(Cargo.titulos)
-        .selectinload(CargoTitulo.titulo),
-        selectinload(Postulacion.convocatoria)
-        .selectinload(Convocatoria.vacante)
-        .selectinload(Vacante.cargo)
-        .selectinload(Cargo.areas_academicas)
-        .selectinload(CargoAreaAcademica.area),
     ]
 
 
@@ -141,10 +95,7 @@ def _get_postulacion_con_detalle_or_404(db: Session, postulacion_id: UUID) -> Po
     if postulacion is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Postulación no encontrada")
     if postulacion.match_score is None:
-        scoring_service.calcular_match(
-            postulacion, cargo=postulacion.convocatoria.vacante.cargo, candidato=postulacion.postulante
-        )
-        db.commit()
+        scoring_tasks.calcular_match_async.delay(str(postulacion.id))
     return postulacion
 
 
@@ -244,6 +195,55 @@ def rescatar_postulacion(
     db.commit()
     db.refresh(postulacion)
     return PostulacionOut.from_orm_enriquecido(postulacion)
+
+
+@router.post("/{postulacion_id}/descartar-manual", response_model=PostulacionOut)
+def descartar_manualmente(
+    postulacion_id: UUID,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> PostulacionOut:
+    """Un reclutador decide que alguien de "sugeridos" (dentro de "Postulación
+    Recibida") no sirve, aunque el puntaje automático no lo haya descartado. Al
+    revés de `rescatar`: ahí una persona anula lo que decidió el puntaje, acá decide
+    algo que el puntaje no decidió. Se puede deshacer (`DELETE` a este mismo path)."""
+    postulacion = _get_postulacion_or_404(db, postulacion_id)
+    if postulacion.descartado_manual:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya estaba descartada manualmente")
+    postulacion.descartado_manual = True
+    db.commit()
+    db.refresh(postulacion)
+    return PostulacionOut.from_orm_enriquecido(postulacion)
+
+
+@router.delete("/{postulacion_id}/descartar-manual", response_model=PostulacionOut)
+def deshacer_descarte_manual(
+    postulacion_id: UUID,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> PostulacionOut:
+    """Vuelve a "sugeridos" a alguien que se había descartado a mano."""
+    postulacion = _get_postulacion_or_404(db, postulacion_id)
+    if not postulacion.descartado_manual:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Esta postulación no estaba descartada a mano")
+    postulacion.descartado_manual = False
+    db.commit()
+    db.refresh(postulacion)
+    return PostulacionOut.from_orm_enriquecido(postulacion)
+
+
+@router.delete("/{postulacion_id}", status_code=status.HTTP_204_NO_CONTENT)
+def borrar_postulacion(
+    postulacion_id: UUID,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> None:
+    """Borra al candidato por completo (pedido explícito del dueño, 2026-12-23): no
+    solo esta postulación, sino todas las que tenga, su perfil y sus archivos en
+    MinIO — para que la cédula quede libre y pueda volver a postularse desde cero.
+    Ver `eliminacion_service` para el detalle de qué cae con qué."""
+    postulacion = _get_postulacion_or_404(db, postulacion_id)
+    eliminacion_service.borrar_postulante(db, postulacion.postulante_id)
 
 
 @router.patch("/{postulacion_id}/pipeline-status", response_model=PostulacionOut)

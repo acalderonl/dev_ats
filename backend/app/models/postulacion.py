@@ -57,6 +57,14 @@ class Postulacion(Base):
     # de "rescatado" es justo lo que permite distinguir en el tablero "no cumplía,
     # pero se decidió darle una oportunidad" de "no cumplía y ahí se quedó".
     rescatado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Un reclutador descartó a mano a alguien de "sugeridos", dentro de "Postulación
+    # Recibida", sin que el puntaje automático tuviera nada que ver (`POST
+    # /postulaciones/{id}/descartar-manual`). Columna aparte de `descartado_automatico`
+    # a propósito: una la calcula el sistema y la otra la decide una persona, y el
+    # tablero necesita poder filtrar una sin la otra. Se puede deshacer en cualquier
+    # momento (`DELETE` al mismo endpoint) — a diferencia de `estado_pipeline ==
+    # "descartado"`, esto no es definitivo, es solo dónde cae dentro de la columna.
+    descartado_manual: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Lo último que devolvió `analisis_ia_service` (resumen, puntos fuertes, cuándo y
     # con qué motor): se guarda para no pagar otra llamada a OpenRouter solo por abrir
     # el panel. Se pisa (no hay historial) cada vez que alguien pide regenerarlo.

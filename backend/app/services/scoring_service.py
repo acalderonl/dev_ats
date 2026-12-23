@@ -1,15 +1,26 @@
-"""El puntaje automático de una postulación contra lo que pide el cargo: nivel de
-educación, conocimientos académicos (título/área de estudio), años de experiencia y
-respuestas a las preguntas filtro.
+"""El puntaje automático de una postulación contra lo que pide el cargo: educación
+formal, experiencia, conocimientos académicos (sección «Formación» del cargo,
+contrastados con IA contra el CV subido) y preguntas filtro.
 
-Se calcula una sola vez por postulación y se guarda en `Postulacion.match_score`
-(se recalcula si vuelve a quedar en `None`, pero nunca se pisa un valor ya puesto a
-mano). Si una pregunta filtro **eliminatoria** se respondió mal, el puntaje final es
-0 y `descartado_automatico` queda en `True` — pero eso no mueve `estado_pipeline`:
-sigue siendo una postulación activa que un reclutador puede mover de etapa como
-cualquier otra (`pipeline_service` no sabe nada de esto). Es solo una marca para que
-el tablero pueda separar "sugeridos" de "los que no son" dentro de la misma columna,
-sin tocar las reglas de transición ya existentes.
+El resultado final lo deja listo `calcular_match`, pero **no calcula el factor de
+conocimientos académicos por su cuenta**: ese requiere leer el CV con IA
+(`match_conocimientos_service`), algo que tarda segundos y cuesta dinero, así que no
+puede correr en el mismo request en que alguien postula. Quien de verdad orquesta el
+cálculo completo es la tarea de Celery `app.tasks.scoring_tasks.calcular_match_async`:
+lee el CV, llama a la IA, y recién entonces llama a `calcular_match` de aquí con el
+resultado ya en mano. Nada en este módulo hace red ni abre el archivo.
+
+Se calcula una sola vez por postulación y se guarda en `Postulacion.match_score` (se
+recalcula si vuelve a quedar en `None`, pero nunca se pisa un valor ya puesto a
+mano). Si una pregunta filtro **eliminatoria** se respondió mal, `descartado_automatico`
+queda en `True` — pero `match_score` ya no se fuerza a 0: queda en el promedio
+ponderado del resto de factores activos (pedido explícito del dueño, 2026-12-13: un
+descarte automático debe venir con una idea de qué tan lejos o cerca estaba el
+candidato, no con un 0 ciego). Que quede descartado no mueve `estado_pipeline`: sigue
+siendo una postulación activa que un reclutador puede mover de etapa como cualquier
+otra (`pipeline_service` no sabe nada de esto). Es solo una marca para que el tablero
+pueda separar "sugeridos" de "los que no son" dentro de la misma columna, sin tocar
+las reglas de transición ya existentes.
 """
 
 from __future__ import annotations
@@ -19,6 +30,7 @@ from datetime import date
 from app.models.cargo import Cargo
 from app.models.postulacion import Postulacion
 from app.models.postulante import Postulante
+from app.schemas.match_conocimientos import ConocimientoEvaluado
 
 # Mismo orden que `app/api/v1/public.py:_nivel_mas_alto` — única fuente de verdad del
 # ranking de `nivel_estudio` del candidato (el vocabulario de seis valores del
@@ -50,10 +62,19 @@ EXPERIENCIA_REQUERIDA_A_ANIOS_MINIMOS: dict[str, int] = {
     "mas_de_5": 5,
 }
 
-PESO_EDUCACION = 0.30
-PESO_EXPERIENCIA = 0.25
-PESO_CONOCIMIENTOS = 0.25
+# Pedido explícito del dueño (2026-12-13): educación formal y experiencia son dos
+# métricas separadas, no una sola repartida a medias.
+PESO_EDUCACION = 0.10
+PESO_EXPERIENCIA = 0.10
+# Conocimientos académicos: lo que pide el cargo en «Formación» (`Cargo.competencias`,
+# tipo `academico`), contrastado con IA contra el CV. Requeridos y deseados cuentan
+# igual (pedido explícito): no hay bonus ni penalización distinta por esa marca.
+PESO_CONOCIMIENTOS = 0.30
 PESO_PREGUNTAS = 0.20
+# Preguntas filtro eliminatorias: si todas las configuradas se respondieron bien (o
+# no hay ninguna), este factor suma sus puntos como cualquier otro. Si alguna falló,
+# se excluye del promedio en vez de aportar 0 — ver `calcular_match`.
+PESO_ELIMINATORIAS = 0.30
 
 
 def _rango_nivel(nombre_candidato: str | None) -> int:
@@ -85,29 +106,6 @@ def _puntaje_educacion(cargo: Cargo, educacion_candidato: list) -> tuple[float, 
 
 def _normalizar_texto(texto: str) -> str:
     return " ".join(texto.strip().lower().split())
-
-
-def _puntaje_conocimientos(cargo: Cargo, educacion_candidato: list) -> tuple[float, bool]:
-    """(puntaje, si el cargo exige algún título o área académica en concreto — si no
-    configuró ninguno, el factor no cuenta, igual que el resto). 100 si el título o
-    el área de estudio que puso el candidato en algún registro de su educación
-    coincide (por substring, sin mayúsculas ni tildes de más) con alguno de los que
-    pide el cargo; 0 si no se encontró ninguna coincidencia."""
-    requeridos = [_normalizar_texto(t.titulo.nombre) for t in cargo.titulos if t.titulo.nombre] + [
-        _normalizar_texto(a.area.nombre) for a in cargo.areas_academicas if a.area.nombre
-    ]
-    if not requeridos:
-        return 100.0, False
-
-    declarados = []
-    for e in educacion_candidato:
-        if e.titulo:
-            declarados.append(_normalizar_texto(e.titulo))
-        if e.area_estudio:
-            declarados.append(_normalizar_texto(e.area_estudio))
-
-    hay_match = any(req in dec or dec in req for req in requeridos for dec in declarados if req and dec)
-    return (100.0 if hay_match else 0.0), True
 
 
 def _meses_de_experiencia(experiencia_candidato: list) -> int:
@@ -143,6 +141,26 @@ def _puntaje_experiencia(cargo: Cargo, experiencia_candidato: list) -> tuple[flo
     return min(100.0, round(anios_candidato / anios_minimos * 100, 2)), True
 
 
+def _puntaje_conocimientos(cargo: Cargo, resultados_ia: list[ConocimientoEvaluado] | None) -> tuple[float, bool]:
+    """(puntaje, si el cargo pide algún conocimiento académico en «Formación»).
+
+    `resultados_ia` es lo que ya calculó `match_conocimientos_service.evaluar` (desde
+    la tarea de Celery) para los conocimientos de este cargo — esta función no llama
+    a ninguna IA, solo cuenta cuántos de los que pide el cargo vinieron marcados
+    `encontrado=True`. `None` significa que no se pudo evaluar (sin IA configurada, o
+    la llamada falló): el factor queda inactivo, igual que un cargo que no pide
+    ninguno — no se puede penalizar ni premiar lo que no se pudo comprobar."""
+    requeridos = [cc.competencia.nombre for cc in cargo.competencias if cc.competencia.tipo == "academico"]
+    if not requeridos:
+        return 100.0, False
+    if resultados_ia is None:
+        return 0.0, False
+
+    encontrados = {_normalizar_texto(r.nombre): r.encontrado for r in resultados_ia}
+    coincidencias = sum(1 for nombre in requeridos if encontrados.get(_normalizar_texto(nombre)))
+    return round(coincidencias / len(requeridos) * 100, 2), True
+
+
 def _respuesta_coincide(tipo_respuesta: str, respuesta_correcta: str, respuesta_candidato: str) -> bool:
     correcta = respuesta_correcta.strip().lower()
     dada = respuesta_candidato.strip().lower()
@@ -164,75 +182,104 @@ def _respuesta_coincide(tipo_respuesta: str, respuesta_correcta: str, respuesta_
     return correcta == dada
 
 
-def _evaluar_preguntas(cargo: Cargo, respuestas_filtro: dict | None) -> tuple[float, bool, bool]:
-    """Devuelve (puntaje 0-100 de las preguntas no eliminatorias, si alguna
-    eliminatoria se respondió mal, si el cargo exige alguna no eliminatoria que
-    cuente para el puntaje). Una pregunta sin `respuesta_correcta` configurada no se
-    puede validar: no cuenta para nada, ni para el puntaje ni para si el factor está
-    activo — "no lo sé" en vez de inventar, como el resto de la IA de este sistema.
-    Una exigida pero sin respuesta del candidato sí cuenta en contra (no se puede
-    "no responder" lo que el cargo pide)."""
-    respuestas_filtro = respuestas_filtro or {}
-    eliminatoria_fallada = False
+def _eliminatorias(cargo: Cargo, respuestas_filtro: dict) -> tuple[float, bool, bool]:
+    """(puntaje 0-100 de las eliminatorias configuradas, si el cargo tiene alguna que
+    cuente, si alguna se respondió mal). Igual que las preguntas normales, una
+    eliminatoria exigida pero sin responder cuenta en contra del puntaje — pero no
+    dispara el descarte: eso solo lo hace una respuesta explícitamente incorrecta
+    (`fallada`), que además excluye este factor del promedio en `calcular_match` en
+    vez de aportar su puntaje."""
+    configuradas = 0
+    correctas = 0
+    fallada = False
+    for cpf in cargo.preguntas_filtro:
+        pregunta = cpf.pregunta_filtro
+        if not pregunta.es_eliminatoria or not pregunta.respuesta_correcta:
+            continue
+        configuradas += 1
+        respuesta_dada = respuestas_filtro.get(str(pregunta.id))
+        if not respuesta_dada:
+            continue
+        if _respuesta_coincide(pregunta.tipo_respuesta, pregunta.respuesta_correcta, str(respuesta_dada)):
+            correctas += 1
+        else:
+            fallada = True
+    puntaje = (correctas / configuradas * 100) if configuradas else 0.0
+    return puntaje, configuradas > 0, fallada
+
+
+def _puntaje_preguntas_normales(cargo: Cargo, respuestas_filtro: dict) -> tuple[float, bool]:
+    """Devuelve (puntaje 0-100 de las preguntas **no eliminatorias**, si el cargo
+    exige alguna que cuente para el puntaje). Una pregunta sin `respuesta_correcta`
+    configurada no se puede validar: no cuenta para nada, ni para el puntaje ni para
+    si el factor está activo — "no lo sé" en vez de inventar, como el resto de la IA
+    de este sistema. Una exigida pero sin respuesta del candidato sí cuenta en contra
+    (no se puede "no responder" lo que el cargo pide)."""
     correctas = 0
     evaluadas = 0
     configuradas = 0
     for cpf in cargo.preguntas_filtro:
         pregunta = cpf.pregunta_filtro
-        if not pregunta.respuesta_correcta:
-            continue
-        respuesta_dada = respuestas_filtro.get(str(pregunta.id))
-        if pregunta.es_eliminatoria:
-            if respuesta_dada and not _respuesta_coincide(
-                pregunta.tipo_respuesta, pregunta.respuesta_correcta, str(respuesta_dada)
-            ):
-                eliminatoria_fallada = True
+        if pregunta.es_eliminatoria or not pregunta.respuesta_correcta:
             continue
         configuradas += 1
+        respuesta_dada = respuestas_filtro.get(str(pregunta.id))
         if not respuesta_dada:
             continue
         evaluadas += 1
         if _respuesta_coincide(pregunta.tipo_respuesta, pregunta.respuesta_correcta, str(respuesta_dada)):
             correctas += 1
     puntaje = (correctas / evaluadas * 100) if evaluadas else 0.0
-    return puntaje, eliminatoria_fallada, configuradas > 0
+    return puntaje, configuradas > 0
 
 
-def calcular_match(postulacion: Postulacion, cargo: Cargo, candidato: Postulante) -> None:
+def calcular_match(
+    postulacion: Postulacion,
+    cargo: Cargo,
+    candidato: Postulante,
+    resultados_conocimientos: list[ConocimientoEvaluado] | None = None,
+) -> None:
     """Calcula `match_score` y `descartado_automatico` y los deja puestos en
     `postulacion` — no hace `commit`: eso lo decide quien llama, igual que el resto
     de servicios de este módulo.
 
     El puntaje es el promedio ponderado de los factores que el cargo **de verdad
-    exige** (educación/conocimientos académicos/experiencia/preguntas filtro no
-    eliminatorias) — uno que no exige nada no puntúa 100 de relleno ni diluye a los
-    que sí exige: los pesos se reparten solo entre los activos. Sin ningún factor
-    activo, 100 (no hay nada que validar). Una pregunta eliminatoria mal respondida
-    pisa todo eso a 0, sin importar el resto: ver el docstring del módulo."""
+    exige** (educación / experiencia / conocimientos académicos / preguntas filtro no
+    eliminatorias / preguntas filtro eliminatorias) — uno que no exige nada no puntúa
+    100 de relleno ni diluye a los que sí exige: los pesos se reparten solo entre los
+    activos. Sin ningún factor activo, 100 (no hay nada que validar).
+
+    Una eliminatoria mal respondida **no** pisa todo a 0: se excluye del promedio
+    (igual que un factor inactivo) y el resto de factores activos deciden el puntaje
+    final, para que `descartado_automatico=True` venga con una idea de qué tan cerca
+    o lejos estaba el candidato, no con un 0 ciego — pedido explícito del dueño,
+    2026-12-13."""
     puntaje_educacion, educacion_activa = _puntaje_educacion(cargo, candidato.educacion)
-    puntaje_conocimientos, conocimientos_activos = _puntaje_conocimientos(cargo, candidato.educacion)
     puntaje_experiencia, experiencia_activa = _puntaje_experiencia(cargo, candidato.experiencia)
-    puntaje_preguntas, eliminatoria_fallada, preguntas_activas = _evaluar_preguntas(
-        cargo, postulacion.respuestas_filtro
-    )
+    puntaje_conocimientos, conocimientos_activos = _puntaje_conocimientos(cargo, resultados_conocimientos)
+    respuestas_filtro = postulacion.respuestas_filtro or {}
+    puntaje_preguntas, preguntas_activas = _puntaje_preguntas_normales(cargo, respuestas_filtro)
+    puntaje_eliminatorias, eliminatoria_activa, eliminatoria_fallada = _eliminatorias(cargo, respuestas_filtro)
 
     factores = []
     if educacion_activa:
         factores.append((puntaje_educacion, PESO_EDUCACION))
-    if conocimientos_activos:
-        factores.append((puntaje_conocimientos, PESO_CONOCIMIENTOS))
     if experiencia_activa:
         factores.append((puntaje_experiencia, PESO_EXPERIENCIA))
+    if conocimientos_activos:
+        factores.append((puntaje_conocimientos, PESO_CONOCIMIENTOS))
     if preguntas_activas:
         factores.append((puntaje_preguntas, PESO_PREGUNTAS))
+    if eliminatoria_activa and not eliminatoria_fallada:
+        factores.append((puntaje_eliminatorias, PESO_ELIMINATORIAS))
 
-    if eliminatoria_fallada:
-        puntaje_final = 0.0
-    elif not factores:
-        puntaje_final = 100.0
+    if not factores:
+        # Sin nada más que validar: si la eliminatoria falló, 0 (no hay con qué
+        # matizarlo); si no falló (o no había ninguna), 100, como antes.
+        puntaje_final = 0.0 if eliminatoria_fallada else 100.0
     else:
         peso_total = sum(peso for _, peso in factores)
         puntaje_final = round(sum(score * peso for score, peso in factores) / peso_total, 2)
 
     postulacion.match_score = puntaje_final
-    postulacion.descartado_automatico = puntaje_final == 0.0
+    postulacion.descartado_automatico = eliminatoria_fallada

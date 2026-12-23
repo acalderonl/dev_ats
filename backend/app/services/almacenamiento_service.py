@@ -379,3 +379,23 @@ def leer_archivo_de_candidato(nombre: str) -> bytes:
     contenido entero en memoria (la importación masiva, que le pasa el CV a
     `extraccion_cv_service` tal cual) en vez de volcarlo a quien pide la descarga."""
     return _leer_bytes(get_settings().minio_bucket_postulantes, nombre)
+
+
+def borrar_archivo_de_candidato(url: str | None) -> None:
+    """Borra de MinIO el archivo que guarda una URL con forma `/api/v1/archivos/
+    postulantes/{nombre}` (foto, CV, video de respuesta, certificado o documento de
+    verificación) — lo usa `eliminacion_service` al borrar a un postulante por
+    completo. No hace nada con `None` ni con una URL que no sea de este bucket (por
+    ejemplo si en algún momento se guardó un enlace externo), y no revienta si el
+    archivo ya no está: borrar lo que falta no es un error aquí."""
+    if not url:
+        return
+    nombre = url.rsplit("/", 1)[-1]
+    try:
+        _validar_nombre_de_objeto(nombre)
+    except HTTPException:
+        return
+    try:
+        get_minio_client().remove_object(get_settings().minio_bucket_postulantes, nombre)
+    except S3Error:
+        pass

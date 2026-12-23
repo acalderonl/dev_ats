@@ -79,6 +79,9 @@ interface DataState {
   fetchPostulaciones: (filters?: { vacante_id?: string }) => Promise<void>
   rescatarPostulacion: (id: string) => Promise<void>
   movePostulacionStage: (id: string, estado: EstadoPipeline) => Promise<void>
+  descartarManualPostulacion: (id: string) => Promise<void>
+  deshacerDescarteManualPostulacion: (id: string) => Promise<void>
+  borrarPostulacionCompleta: (id: string) => Promise<void>
 
   fetchContactos: (filters?: { q?: string; nivel_instruccion?: string }) => Promise<void>
 
@@ -230,6 +233,29 @@ export const useDataStore = create<DataState>((set, get) => ({
   },
   movePostulacionStage: async (id, estado) => {
     await postulacionesService.cambiarEstado(id, estado)
+    await get().fetchPostulaciones()
+  },
+  descartarManualPostulacion: async (id) => {
+    const actualizada = await postulacionesService.descartarManual(id)
+    set((s) =>
+      s.detalleCandidato?.id === id
+        ? { detalleCandidato: { ...s.detalleCandidato, descartado_manual: actualizada.descartado_manual } }
+        : {}
+    )
+    await get().fetchPostulaciones()
+  },
+  deshacerDescarteManualPostulacion: async (id) => {
+    const actualizada = await postulacionesService.deshacerDescarteManual(id)
+    set((s) =>
+      s.detalleCandidato?.id === id
+        ? { detalleCandidato: { ...s.detalleCandidato, descartado_manual: actualizada.descartado_manual } }
+        : {}
+    )
+    await get().fetchPostulaciones()
+  },
+  borrarPostulacionCompleta: async (id) => {
+    await postulacionesService.borrarCompleto(id)
+    set((s) => (s.detalleCandidato?.id === id ? { detalleCandidato: null } : {}))
     await get().fetchPostulaciones()
   },
 
