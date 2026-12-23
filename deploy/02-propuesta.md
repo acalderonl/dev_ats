@@ -18,7 +18,7 @@ equipo → rama de trabajo → develop ──(automático)──→ desarrollo  
 |---|---|---|
 | Rama | `develop` | `main` |
 | Se despliega | Con cada push, si pasan las pruebas | Al crear una versión (`v1.2.0`) |
-| Carpeta | `/srv/apps/ats/desarrollo` | `/srv/apps/ats/produccion` |
+| Carpeta | `/opt/apps/ats/desarrollo` | `/opt/apps/ats/produccion` |
 | Dominio (a crear) | `dev-anai.fichar.ec`, con contraseña | `anai.fichar.ec` |
 | Base, archivos y claves | Propios, con datos inventados | Propios |
 
@@ -61,11 +61,11 @@ transforma datos, hay que restaurar la copia: por eso el paso 2 no se salta.
 
 | Fase | Qué | Riesgo para producción |
 |---|---|---|
-| 0 | Inventario del servidor | Ninguno |
+| 0 | Inventario del servidor. **Hecho** | Ninguno |
 | 1 | Copia completa de base y archivos, y **probar que se restaura** | Ninguno |
-| 2 | Crear `develop` a partir de lo que está en producción y poner `main` al día | Ninguno |
-| 3 | Compose sin nombres fijos y con nombre de proyecto explícito | Ninguno |
-| 4 | GitHub Actions: pruebas e imágenes | Ninguno |
+| 2 | Crear `develop` a partir de lo que está en producción y poner `main` al día. **`develop` hecho** | Ninguno |
+| 3 | Compose sin nombres fijos y con nombre de proyecto explícito. **Hecho** | Ninguno |
+| 4 | GitHub Actions: pruebas e imágenes. **Hecho** | Ninguno |
 | 5 | Levantar desarrollo | Bajo: comparte memoria |
 | 6 | Pasar producción al sistema nuevo, conservando sus volúmenes | **El único delicado**: con copia y en horario acordado |
 | 7 | Repetir con las otras aplicaciones, una por una | Por aplicación |

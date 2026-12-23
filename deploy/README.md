@@ -11,12 +11,12 @@ Aquí se documenta cómo llega cada aplicación al servidor. Se empieza por Fich
 | [inventario-servidor.sh](inventario-servidor.sh) | Describe el servidor sin cambiar nada |
 | [compose.yml](compose.yml), [servidor.env.example](servidor.env.example) | Lo que va en cada carpeta del servidor |
 | [desplegar.sh](desplegar.sh) | Pone una versión en un ambiente: copia, arranca, comprueba y vuelve atrás |
+| [copia-completa.sh](copia-completa.sh) | Copia base, archivos y claves, y comprueba que se restaura |
 | [pruebas.sh](pruebas.sh) | Las pruebas del backend dentro de la imagen |
 | [entrega.yml](../.github/workflows/entrega.yml) | El flujo de GitHub Actions |
 
-**Fase actual:** las piezas de GitHub están escritas y ensayadas en local (fases 3 y 4). La rama
-`develop` sale de lo que está en producción. Faltan el inventario del servidor (fase 0) y la copia
-completa (1).
+**Fase actual: 1, copia completa de producción.** GitHub ya construye, prueba y publica desde
+`develop`; el despliegue sigue apagado.
 
 Aquí no se escriben contraseñas, claves, usuarios del servidor ni la salida del inventario: el
 repositorio es público.

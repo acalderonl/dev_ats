@@ -4,7 +4,7 @@ Una fila por cada subida a producción, la más nueva arriba.
 
 | Versión | Fecha | Commit | Qué cambió | Resultado |
 |---|---|---|---|---|
-| zip 11 | 2026-12-10 | `4373065` | Pipeline, IA, importación y portal público | En línea. La web publicada es idéntica a la de este commit; el backend no se ha comparado |
+| zip 11 | 2026-12-10 | `4373065` | Pipeline, IA, importación y portal público | En línea. La web publicada es idéntica a la de este commit y la migración de la base coincide |
 
 ## Antes del registro
 

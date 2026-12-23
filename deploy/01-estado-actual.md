@@ -1,7 +1,6 @@
 # Cómo se despliega hoy
 
-> Averiguado el 2026-12-22 desde el equipo local y desde fuera del servidor.
-> Todavía **no se ha entrado al servidor**: lo que depende de eso está marcado como pendiente.
+> Averiguado el 2026-12-22 y confirmado con el inventario del servidor.
 
 ## Fichar en una tabla
 
@@ -13,7 +12,8 @@
 | DNS | Cloudflare | Comprobado |
 | Entrada pública | Nginx Proxy Manager, con certificado de Let's Encrypt | Comprobado |
 | Contenedores | `frontend`, `backend`, `celery_worker`, `db`, `redis`, `minio` | `docker-compose.prod.yml` |
-| Versión en línea | Zip 11, commit `4373065` | La web publicada es idéntica, byte a byte, a la de ese commit. El backend no se ha comparado |
+| Versión en línea | Zip 11, commit `4373065` | La web publicada es idéntica, byte a byte, y la base tiene la última migración de ese commit |
+| Carpeta y proyecto | `/opt/apps/anai-ats`, proyecto de Docker `anai-ats` | Inventario |
 
 ```
 internet → Nginx Proxy Manager → ats_web_frontend → backend → PostgreSQL / Redis / MinIO
@@ -27,8 +27,7 @@ internet → Nginx Proxy Manager → ats_web_frontend → backend → PostgreSQL
 3. Se descomprime encima de la carpeta de la aplicación.
 4. `docker compose -f docker-compose.prod.yml up -d --build` compila en el propio servidor.
 
-Los pasos 2 y 3 se deducen de las guías de Pagos y Producción, que usan este mismo método.
-Hay que confirmarlos en el servidor para el ATS.
+El inventario confirma que la carpeta no tiene git: es una copia por zip.
 
 ## Las otras aplicaciones
 
@@ -41,14 +40,15 @@ Hay que confirmarlos en el servidor para el ATS.
 | `planificacion_nutriestacion` | Sin git | Tiene compose de producción; sin guía encontrada |
 | `dev_rrhh` | `nutriestacionsas/dev_rrhh` | No consta que esté desplegado |
 
-Falta confirmar cuáles comparten máquina con Fichar.
+**Ninguna comparte máquina con Fichar**: en su servidor solo están el ATS y Nginx Proxy Manager.
+Las demás se inventariarán aparte.
 
 ## Qué falla en este método
 
 - **No se puede saber con certeza qué versión corre**, ni volver a la anterior con un comando.
 - **`main` no representa producción**: va 44 commits por detrás de `feat/modulo-cargos`.
 - **No hay dónde probar** antes de que lo vea el usuario.
-- **Compilar en el servidor le quita memoria** a todo lo que vive ahí. La guía de Pagos ya
+- **Compilar en el servidor le quita memoria** a la aplicación mientras atiende a la gente. La guía de Pagos ya
   recoge errores 504 por esa causa.
 - **La documentación no coincide con la realidad**: `docs/DESPLIEGUE.md` describe Caddy, y
   `scripts/actualizar.sh` necesita git, que el zip no lleva, y un `.env.produccion`, mientras
@@ -59,17 +59,13 @@ Falta confirmar cuáles comparten máquina con Fichar.
 - **Nombres fijos.** `container_name` y el puerto 8099 están escritos en el compose: un segundo
   ambiente chocaría con el primero.
 - **El nombre `backend` se repite.** El frontend del ATS está en `web_network` y llama a
-  `http://backend:8000`. Otras aplicaciones de esa red también tienen un servicio `backend`, así
-  que el nombre es ambiguo. Hoy la API responde bien, pero cada ambiente necesita uno único.
+  `http://backend:8000`. Hoy no hay otro `backend` en esa red, pero lo habría al
+  añadir otra aplicación. Cada ambiente usa ahora un nombre único.
 - **Los datos dependen del nombre del proyecto.** Docker nombra los volúmenes a partir de la
   carpeta. Si se mueve sin fijar ese nombre, la aplicación arranca con la **base vacía**. Los
   datos seguirían en el volumen viejo, pero parecería que se perdieron.
 
-## Pendiente de confirmar en el servidor
+## ¿Caben dos ambientes?
 
-Lo responde `inventario-servidor.sh`, que solo lee:
-
-- Carpeta, nombre de proyecto y volúmenes reales del ATS.
-- Memoria y disco libres: deciden si caben dos ambientes.
-- Qué aplicaciones y dominios hay de verdad.
-- Si existen copias de seguridad.
+Sí. El ATS usa unos 730 MB y quedan 1,9 GB de memoria disponible y 18 GB de disco. No hay memoria
+de intercambio: conviene añadirla antes de levantar el segundo ambiente.

@@ -8,20 +8,20 @@ Al subirla, GitHub construye, prueba y publica las imágenes. **No despliega nad
 
 ## 2. En el servidor: preparar desarrollo
 
-Antes hay que tener el inventario y comprobar que hay memoria para un segundo ambiente.
+Hay sitio para un segundo ambiente (ver `01-estado-actual.md`).
 
 ```bash
 sudo useradd --create-home --shell /bin/bash despliegue
 sudo usermod -aG docker despliegue
-sudo mkdir -p /srv/apps/ats/desarrollo /srv/apps/ats/produccion
+sudo mkdir -p /opt/apps/ats/desarrollo /opt/apps/ats/produccion
 ```
 
-Se copian `desplegar.sh` a `/srv/apps/ats/`, y `compose.yml` y `servidor.env.example` (como
-`.env`) a `/srv/apps/ats/desarrollo/`. Se rellenan las claves del `.env`, **nuevas**, y después:
+Se copian `desplegar.sh` a `/opt/apps/ats/`, y `compose.yml` y `servidor.env.example` (como
+`.env`) a `/opt/apps/ats/desarrollo/`. Se rellenan las claves del `.env`, **nuevas**, y después:
 
 ```bash
-sudo chmod 600 /srv/apps/ats/desarrollo/.env
-sudo chown -R despliegue:despliegue /srv/apps/ats
+sudo chmod 600 /opt/apps/ats/desarrollo/.env
+sudo chown -R despliegue:despliegue /opt/apps/ats
 ```
 
 ## 3. La clave de GitHub
@@ -37,7 +37,7 @@ En el servidor, la parte pública (`.pub`) va en `/home/despliegue/.ssh/authoriz
 sola línea y con este comienzo:
 
 ```
-restrict,command="/srv/apps/ats/desplegar.sh desarrollo" ssh-ed25519 AAAA... github-desarrollo
+restrict,command="/opt/apps/ats/desplegar.sh desarrollo" ssh-ed25519 AAAA... github-desarrollo
 ```
 
 ## 4. En GitHub: secretos e interruptor
@@ -62,8 +62,8 @@ Y en **Settings → Secrets and variables → Actions → Variables**: `DESPLIEG
 
 Es lo mismo con `produccion`, con cuatro diferencias:
 
-- **Antes**, copia de la base y de los archivos, comprobando que se restaura.
-- `PROYECTO` es el nombre del proyecto que ya existe, y las claves son las actuales.
+- **Antes**, `copia-completa.sh`, y descargar el resultado fuera del servidor.
+- `PROYECTO=anai-ats`, el nombre del proyecto que ya existe, y las claves son las actuales.
 - En la primera subida no hay versión anterior: volver atrás es levantar la carpeta de siempre.
 - En Nginx Proxy Manager, `anai.fichar.ec` pasa a apuntar a `ats-produccion`, puerto `8080`.
 
@@ -83,7 +83,7 @@ git push origin v1.0.0
 - **Volver a la versión anterior**, en el servidor:
 
 ```bash
-sudo -u despliegue /srv/apps/ats/desplegar.sh produccion v1.0.0
+sudo -u despliegue /opt/apps/ats/desplegar.sh produccion v1.0.0
 ```
 
 ## Lo que conviene saber
@@ -91,8 +91,8 @@ sudo -u despliegue /srv/apps/ats/desplegar.sh produccion v1.0.0
 - Si la versión nueva no funciona, el script vuelve solo a la anterior. **No lo hace si cambió el
   esquema de la base**: entonces se detiene y dice dónde está la copia.
 - Durante la actualización hay un corte: en el ensayo local, alrededor de un minuto.
-- El script copia **la base**, no los CV, fotos y vídeos de MinIO. Esa copia, y sacar ambas de la
-  máquina, está sin hacer.
+- Cada despliegue copia **la base**, no los CV, fotos y vídeos. De eso se encarga
+  `copia-completa.sh`, a mano. Falta automatizarlo y que la copia salga sola de la máquina.
 - Si cambia `compose.yml`, hay que copiarlo a mano al servidor. El despliegue se niega a seguir
   hasta entonces.
 - El usuario `despliegue` está en el grupo `docker`, que equivale a administrador. Por eso su clave

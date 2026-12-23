@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# Pone una versión en un ambiente. Vive en el servidor, en /srv/apps/ats, y lo llama
+# Pone una versión en un ambiente. Vive en el servidor, en /opt/apps/ats, y lo llama
 # GitHub Actions. A mano, para volver a una versión anterior:
 #
-#     /srv/apps/ats/desplegar.sh produccion v1.2.0
+#     /opt/apps/ats/desplegar.sh produccion v1.2.0
 #
 # Por SSH, el ambiente lo fija `authorized_keys` y la versión llega en
 # SSH_ORIGINAL_COMMAND: la clave de desarrollo no puede tocar producción ni abrir una
