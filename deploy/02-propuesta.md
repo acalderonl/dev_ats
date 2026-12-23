@@ -62,7 +62,7 @@ transforma datos, hay que restaurar la copia: por eso el paso 2 no se salta.
 | Fase | Qué | Riesgo para producción |
 |---|---|---|
 | 0 | Inventario del servidor. **Hecho** | Ninguno |
-| 1 | Copia completa de base y archivos, y **probar que se restaura** | Ninguno |
+| 1 | Copia completa de base y archivos, y **probar que se restaura**. **Hecha el 2026-12-22**; los archivos se copian, su restauración no se ha probado | Ninguno |
 | 2 | Crear `develop` a partir de lo que está en producción y poner `main` al día. **`develop` hecho** | Ninguno |
 | 3 | Compose sin nombres fijos y con nombre de proyecto explícito. **Hecho** | Ninguno |
 | 4 | GitHub Actions: pruebas e imágenes. **Hecho** | Ninguno |

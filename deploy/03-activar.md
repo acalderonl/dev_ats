@@ -6,25 +6,7 @@ Se hace una vez. Primero desarrollo; producción solo cuando desarrollo lleve un
 
 Al subirla, GitHub construye, prueba y publica las imágenes. **No despliega nada** hasta el paso 4.
 
-## 2. En el servidor: preparar desarrollo
-
-Hay sitio para un segundo ambiente (ver `01-estado-actual.md`).
-
-```bash
-sudo useradd --create-home --shell /bin/bash despliegue
-sudo usermod -aG docker despliegue
-sudo mkdir -p /opt/apps/ats/desarrollo /opt/apps/ats/produccion
-```
-
-Se copian `desplegar.sh` a `/opt/apps/ats/`, y `compose.yml` y `servidor.env.example` (como
-`.env`) a `/opt/apps/ats/desarrollo/`. Se rellenan las claves del `.env`, **nuevas**, y después:
-
-```bash
-sudo chmod 600 /opt/apps/ats/desarrollo/.env
-sudo chown -R despliegue:despliegue /opt/apps/ats
-```
-
-## 3. La clave de GitHub
+## 2. La clave de GitHub
 
 Una clave por ambiente. La de desarrollo no puede tocar producción, y ninguna abre una consola:
 solo ejecutan el script. Se crea en el equipo, sin contraseña porque la usa un robot:
@@ -33,24 +15,34 @@ solo ejecutan el script. Se crea en el equipo, sin contraseña porque la usa un 
 ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\ats_desarrollo" -C "github-desarrollo"
 ```
 
-En el servidor, la parte pública (`.pub`) va en `/home/despliegue/.ssh/authorized_keys`, en una
-sola línea y con este comienzo:
+La parte pública es la del archivo `.pub`. La otra solo se copia al secreto de GitHub.
 
+## 3. En el servidor: preparar desarrollo
+
+Hay sitio para un segundo ambiente (ver `01-estado-actual.md`). El script crea el usuario
+`despliegue`, las carpetas en `/opt/apps/ats`, unas claves propias, 2 GB de memoria de intercambio
+y autoriza la clave de GitHub. No toca producción:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/acalderonl/dev_ats/develop/deploy/preparar-desarrollo.sh
 ```
-restrict,command="/opt/apps/ats/desplegar.sh desarrollo" ssh-ed25519 AAAA... github-desarrollo
+```bash
+sudo bash preparar-desarrollo.sh CORREO 'CLAVE-PUBLICA'
 ```
+
+Al terminar muestra la identidad del servidor, que hace falta en el paso siguiente.
 
 ## 4. En GitHub: secretos e interruptor
 
-**Settings → Environments → New environment → `desarrollo`**, con tres secretos:
+El ambiente `desarrollo` ya existe y solo acepta la rama `develop`. Lleva tres secretos:
 
 | Secreto | Valor |
 |---|---|
 | `SSH_CLAVE` | El contenido de `ats_desarrollo`, la parte privada |
 | `SSH_DESTINO` | `despliegue@` y la IP del servidor |
-| `SSH_HUELLA_SERVIDOR` | La IP, un espacio y el contenido de `/etc/ssh/ssh_host_ed25519_key.pub`, leído en el servidor |
+| `SSH_HUELLA_SERVIDOR` | La IP, un espacio y la identidad que mostró el script |
 
-Y en **Settings → Secrets and variables → Actions → Variables**: `DESPLIEGUE_DESARROLLO` = `si`.
+Y la variable del repositorio `DESPLIEGUE_DESARROLLO` = `si`, que enciende el despliegue.
 
 ## 5. El dominio
 

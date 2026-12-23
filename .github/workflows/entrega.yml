@@ -102,8 +102,8 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           install -m 700 -d ~/.ssh
-          (umask 077; printf '%s\n' "$CLAVE" > ~/.ssh/despliegue)
-          printf '%s\n' "$HUELLA_SERVIDOR" > ~/.ssh/known_hosts
+          (umask 077; printf '%s\n' "$CLAVE" | tr -d '\r' > ~/.ssh/despliegue)
+          printf '%s\n' "$HUELLA_SERVIDOR" | tr -d '\r' > ~/.ssh/known_hosts
           compose="$(sha256sum deploy/compose.yml | cut -d' ' -f1)"
           printf '%s' "$TOKEN" | ssh -i ~/.ssh/despliegue -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 "$DESTINO" "$VERSION $compose"

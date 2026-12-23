@@ -10,12 +10,13 @@ Aquí se documenta cómo llega cada aplicación al servidor. Se empieza por Fich
 | [VERSIONES.md](VERSIONES.md) | Qué versión se subió y cuándo |
 | [inventario-servidor.sh](inventario-servidor.sh) | Describe el servidor sin cambiar nada |
 | [compose.yml](compose.yml), [servidor.env.example](servidor.env.example) | Lo que va en cada carpeta del servidor |
+| [preparar-desarrollo.sh](preparar-desarrollo.sh) | Prepara el servidor para el ambiente de desarrollo |
 | [desplegar.sh](desplegar.sh) | Pone una versión en un ambiente: copia, arranca, comprueba y vuelve atrás |
 | [copia-completa.sh](copia-completa.sh) | Copia base, archivos y claves, y comprueba que se restaura |
 | [pruebas.sh](pruebas.sh) | Las pruebas del backend dentro de la imagen |
 | [entrega.yml](../.github/workflows/entrega.yml) | El flujo de GitHub Actions |
 
-**Fase actual: 1, copia completa de producción.** GitHub ya construye, prueba y publica desde
+**Fase actual: 5, levantar desarrollo.** La copia completa de producción se hizo el 2026-12-22. GitHub ya construye, prueba y publica desde
 `develop`; el despliegue sigue apagado.
 
 Aquí no se escriben contraseñas, claves, usuarios del servidor ni la salida del inventario: el
