@@ -1,0 +1,109 @@
+# Del código al servidor. Explicado en deploy/README.md
+#
+#   Pull request a develop o main → construye y prueba
+#   Push a develop                → además publica y despliega en desarrollo
+#   Etiqueta v1.2.0 sobre main    → además publica y despliega en producción
+#
+# Publica la misma imagen que probó. El despliegue queda apagado hasta que existan las
+# variables DESPLIEGUE_DESARROLLO y DESPLIEGUE_PRODUCCION con el valor «si».
+
+name: Entrega
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGENES: ghcr.io/${{ github.repository }}
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('sha-{0}', github.sha) }}
+
+jobs:
+  construir:
+    name: Construir, probar y publicar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: La versión tiene que salir de main
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME no está en main"; exit 1; }
+
+      - name: Construir
+        run: |
+          origen="org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          docker build --label "$origen" -t "$IMAGENES-backend:$VERSION" backend
+          docker build --label "$origen" -t "$IMAGENES-frontend:$VERSION" frontend
+
+      - name: Probar
+        run: bash deploy/pruebas.sh "$IMAGENES-backend:$VERSION"
+
+      - name: Publicar
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # El registro a veces corta una subida a medias («unknown blob»). Repetirla es
+          # seguro: solo envía las capas que faltan.
+          subir() {
+            for intento in 1 2 3 4; do
+              docker push "$1" && return 0
+              echo "::warning::Falló la subida de $1 (intento $intento)"
+              sleep $((intento * 10))
+            done
+            return 1
+          }
+          subir "$IMAGENES-backend:$VERSION"
+          subir "$IMAGENES-frontend:$VERSION"
+
+  desplegar:
+    name: Desplegar en ${{ github.ref_type == 'tag' && 'produccion' || 'desarrollo' }}
+    needs: construir
+    if: >-
+      github.event_name == 'push' && (
+        (github.ref_type == 'tag' && vars.DESPLIEGUE_PRODUCCION == 'si') ||
+        (github.ref_type == 'branch' && vars.DESPLIEGUE_DESARROLLO == 'si')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ github.ref_type == 'tag' && 'produccion' || 'desarrollo' }}
+    # Uno detrás de otro: cortar un despliegue a la mitad es peor que esperar.
+    concurrency:
+      group: desplegar-${{ github.ref_type }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Desplegar
+        env:
+          CLAVE: ${{ secrets.SSH_CLAVE }}
+          HUELLA_SERVIDOR: ${{ secrets.SSH_HUELLA_SERVIDOR }}
+          DESTINO: ${{ secrets.SSH_DESTINO }}
+          TOKEN: ${{ github.token }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$CLAVE" | tr -d '\r' > ~/.ssh/despliegue)
+          printf '%s\n' "$HUELLA_SERVIDOR" | tr -d '\r' > ~/.ssh/known_hosts
+          compose="$(sha256sum deploy/compose.yml | cut -d' ' -f1)"
+          printf '%s' "$TOKEN" | ssh -i ~/.ssh/despliegue -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 "$DESTINO" "$VERSION $compose"

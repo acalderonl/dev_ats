@@ -23,31 +23,125 @@ services:
       dockerfile: Dockerfile
     container_name: ats_python_backend
     restart: unless-stopped
+    # La imagen corre como usuario sin privilegios, que es lo correcto en un servidor.
+    # Aquí se vuelve a root porque el código llega por un bind mount desde Windows y la
+    # carpeta de medios es un volumen creado antes: con otro usuario no podría escribir.
+    user: root
+    # Desarrollo: `--reload` vigila el disco y reinicia al guardar. La imagen trae el
+    # comando sin recarga, que es el que se usa al desplegar.
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     ports:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-ats_user}:${POSTGRES_PASSWORD:-ats_password}@db:5432/${POSTGRES_DB:-ats_db}
-      SECRET_KEY: ${SECRET_KEY:-supersecretkey_ats_2026}
-      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-mock_client_id}
-      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-mock_client_secret}
+      # Sin valor por defecto a propósito: firma los JWT. Si falta, compose se niega
+      # a levantar en vez de arrancar con una clave que cualquiera puede adivinar.
+      SECRET_KEY: '${SECRET_KEY:?falta SECRET_KEY - copia .env.example a .env y genera uno con python -c "import secrets; print(secrets.token_urlsafe(48))"}'
+      ENTORNO: ${ENTORNO:-desarrollo}
+      ADMIN_INICIAL_EMAIL: ${ADMIN_INICIAL_EMAIL:-}
+      ADMIN_INICIAL_PASSWORD: ${ADMIN_INICIAL_PASSWORD:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-ats_minio_password}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
     volumes:
       - ./backend:/app
+      # Lo que ya hubiera en disco de antes de migrar a MinIO (ver
+      # `scripts/migrar_a_minio.py`). El backend ya no escribe aquí.
+      - media_data:/app/media
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: ats_redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Almacenamiento de archivos (imágenes de post, CV, foto y video de candidato):
+  # reemplaza el volumen de disco `media_data`. La consola web (9001) es solo para
+  # desarrollo, para poder mirar los buckets a mano.
+  # MinIO Inc. retiró `minio/minio` de Docker Hub en 2025 (requiere login incluso
+  # para tags antiguos); `bitnamilegacy/minio` sigue siendo público y expone los
+  # mismos puertos 9000/9001 y las mismas variables MINIO_ROOT_USER/PASSWORD.
+  minio:
+    image: bitnamilegacy/minio:latest
+    container_name: ats_minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-ats_minio_password}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Lee en segundo plano los archivos de una importación masiva de candidatos
+  # (app/tasks/importacion_tasks.py). Misma imagen que `backend`, pero sin servir
+  # HTTP: solo consume la cola de Redis.
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ats_celery_worker
+    restart: unless-stopped
+    user: root
+    command: celery -A app.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ats_user}:${POSTGRES_PASSWORD:-ats_password}@db:5432/${POSTGRES_DB:-ats_db}
+      SECRET_KEY: '${SECRET_KEY:?falta SECRET_KEY - copia .env.example a .env y genera uno con python -c "import secrets; print(secrets.token_urlsafe(48))"}'
+      ENTORNO: ${ENTORNO:-desarrollo}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-ats_minio_password}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
+    volumes:
+      - ./backend:/app
+      - media_data:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
 
   frontend:
+    # La imagen de producción compila con Vite y sirve con nginx. En desarrollo se usa
+    # solo la etapa de compilación, que es la que tiene Node, y se arranca el servidor
+    # de Vite con recarga en caliente sobre el código montado.
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      target: compilacion
     container_name: ats_web_frontend
     restart: unless-stopped
+    command: npm run dev
     ports:
       - "3000:3000"
     environment:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
+      # Para /compartir, que lo sirve el backend y Vite reenvía (ver vite.config.ts).
+      VITE_PROXY_TARGET: ${VITE_PROXY_TARGET:-http://backend:8000}
     volumes:
       - ./frontend:/app
       - /app/node_modules
@@ -58,3 +152,5 @@ services:
 
 volumes:
   postgres_data:
+  media_data:
+  minio_data:

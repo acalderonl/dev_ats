@@ -21,3 +21,9 @@ test-results/
 playwright-report/
 blob-report/
 .playwright-cli/
+
+# Variables del servidor de produccion: contrasenas reales, nunca al repositorio.
+.env.produccion
+
+# Paquetes de despliegue: binarios grandes generados, no van al repositorio.
+*.zip
