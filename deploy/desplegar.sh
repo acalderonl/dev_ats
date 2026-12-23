@@ -60,7 +60,10 @@ base="$(leer POSTGRES_DB)"; base="${base:-ats_db}"
 [[ "$(leer AMBIENTE)" == "$ambiente" ]] || fallo "El .env de $carpeta no es de $ambiente"
 [[ -n "$imagenes" ]] || fallo "Falta IMAGENES en .env"
 
-componer() { VERSION="$version" docker compose --env-file .env -f compose.yml "$@" < /dev/null; }
+archivos=(-f compose.yml)
+# Lo que solo necesita este servidor (en producción, el nombre que ya usa el proxy).
+[[ ! -f compose.extra.yml ]] || archivos+=(-f compose.extra.yml)
+componer() { VERSION="$version" docker compose --env-file .env "${archivos[@]}" "$@" < /dev/null; }
 esquema() {
     componer exec -T db psql -U "$usuario" -d "$base" -tAc 'SELECT version_num FROM alembic_version' 2>/dev/null || true
 }

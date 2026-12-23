@@ -20,7 +20,8 @@ una funcionalidad que funcione.
 - Copia completa de producción, con la base restaurada para comprobarla.
 - Ambiente de desarrollo levantado en el servidor desde GitHub. Producción sigue con el zip 11.
 - Pipeline: descarte manual, borrado completo del candidato, búsqueda por nombre, retroceso de
-  etapa y match de conocimientos con IA.
+  etapa y match de conocimientos con IA. Cada cálculo con IA se pide una sola vez aunque el tablero
+  se abra muchas veces.
 
 **Verificado**
 - https://anai.fichar.ec responde (web y API), detrás de Nginx Proxy Manager.

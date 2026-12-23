@@ -454,5 +454,5 @@ def postular(slug: str, payload: PostularRequest, db: Session = Depends(get_db))
     db.commit()
     db.refresh(postulante)
     if any(cc.competencia.tipo == "academico" for cc in convocatoria.vacante.cargo.competencias):
-        scoring_tasks.calcular_match_async.delay(str(postulacion.id))
+        scoring_tasks.encolar_match(postulacion.id)
     return postulante

@@ -53,12 +53,21 @@ Y la variable del repositorio `DESPLIEGUE_DESARROLLO` = `si`, que enciende el de
 
 ## 6. Producción
 
-Es lo mismo con `produccion`, con cuatro diferencias:
+`pasar-a-produccion.sh` cambia el despliegue por zip por el nuevo, una sola vez:
 
-- **Antes**, `copia-completa.sh`, y descargar el resultado fuera del servidor.
-- `PROYECTO=anai-ats`, el nombre del proyecto que ya existe, y las claves son las actuales.
-- En la primera subida no hay versión anterior: volver atrás es levantar la carpeta de siempre.
-- En Nginx Proxy Manager, `anai.fichar.ec` pasa a apuntar a `ats-produccion`, puerto `8080`.
+```bash
+sudo bash pasar-a-produccion.sh v1.0.0 sha-COMMIT
+```
+
+- Usa la imagen que ya funciona en desarrollo; `sha-COMMIT` dice cuál.
+- Conserva base, archivos y claves (`PROYECTO=anai-ats`), y copia la base antes.
+- No hay que tocar Nginx Proxy Manager: `compose.extra.yml` mantiene el nombre `ats_web_frontend`.
+- Si falla, deshace la migración y vuelve a levantar la versión del zip.
+- 🔴 Después **no se vuelve a usar** `docker compose` en `/opt/apps/anai-ats`: levantaría la versión
+  vieja sobre la misma base.
+
+Para que GitHub despliegue también en producción faltará su propia clave, los tres secretos en un
+ambiente `produccion` y la variable `DESPLIEGUE_PRODUCCION` = `si`.
 
 ## El día a día
 

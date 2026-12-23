@@ -13,10 +13,12 @@ el CV de MinIO (`almacenamiento_service.leer_archivo_de_candidato`), igual que
 from pathlib import PurePosixPath
 from uuid import UUID
 
+import redis
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.celery_app import celery_app
+from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.models.cargo import Cargo
 from app.models.cargo_educacion import CargoNivelEducacion
@@ -36,6 +38,20 @@ EXTENSION_A_TIPO = {
     ".png": "imagen",
 }
 MEDIA_TYPE_DE_IMAGEN = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+
+
+# Cuánto se recuerda que un cálculo ya se pidió. Si falla, se puede volver a pedir después.
+SEGUNDOS_ENTRE_PEDIDOS = 60 * 60
+
+
+def encolar_match(postulacion_id: UUID) -> bool:
+    """Pide el cálculo una sola vez aunque el tablero se abra muchas veces mientras está
+    pendiente: cada tarea repetida sería otra lectura del mismo CV con IA, y se paga."""
+    with redis.Redis.from_url(get_settings().redis_url) as cliente:
+        es_nuevo = cliente.set(f"match-pedido:{postulacion_id}", "1", nx=True, ex=SEGUNDOS_ENTRE_PEDIDOS)
+    if es_nuevo:
+        calcular_match_async.delay(str(postulacion_id))
+    return bool(es_nuevo)
 
 
 def _opciones_de_match() -> list:

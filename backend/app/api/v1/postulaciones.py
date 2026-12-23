@@ -33,7 +33,7 @@ def _calcular_match_pendientes(postulaciones: list[Postulacion]) -> None:
     lista, si ya terminó, aparece."""
     pendientes = [p for p in postulaciones if p.match_score is None]
     for p in pendientes:
-        scoring_tasks.calcular_match_async.delay(str(p.id))
+        scoring_tasks.encolar_match(p.id)
 
 
 @router.get("", response_model=list[PostulacionOut])
@@ -95,7 +95,7 @@ def _get_postulacion_con_detalle_or_404(db: Session, postulacion_id: UUID) -> Po
     if postulacion is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Postulación no encontrada")
     if postulacion.match_score is None:
-        scoring_tasks.calcular_match_async.delay(str(postulacion.id))
+        scoring_tasks.encolar_match(postulacion.id)
     return postulacion
 
 

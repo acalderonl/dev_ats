@@ -11,6 +11,7 @@ Aquí se documenta cómo llega cada aplicación al servidor. Se empieza por Fich
 | [inventario-servidor.sh](inventario-servidor.sh) | Describe el servidor sin cambiar nada |
 | [compose.yml](compose.yml), [servidor.env.example](servidor.env.example) | Lo que va en cada carpeta del servidor |
 | [preparar-desarrollo.sh](preparar-desarrollo.sh) | Prepara el servidor para el ambiente de desarrollo |
+| [pasar-a-produccion.sh](pasar-a-produccion.sh) | Pasa producción del zip al sistema nuevo, una sola vez |
 | [desplegar.sh](desplegar.sh) | Pone una versión en un ambiente: copia, arranca, comprueba y vuelve atrás |
 | [copia-completa.sh](copia-completa.sh) | Copia base, archivos y claves, y comprueba que se restaura |
 | [pruebas.sh](pruebas.sh) | Las pruebas del backend dentro de la imagen |
