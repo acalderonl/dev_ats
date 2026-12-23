@@ -48,7 +48,11 @@ interface RequestOptions {
 }
 
 function buildUrl(path: string, params?: RequestOptions['params']): string {
-  const url = new URL(`${API_BASE_URL}${path}`)
+  // `new URL(..., base)`: si `API_BASE_URL` ya es absoluta (desarrollo), la base se
+  // ignora; si es relativa (`/api/v1`, producción detrás de nginx), se resuelve contra
+  // el propio origen. Sin la base, una ruta relativa hace que `new URL` lance
+  // "Invalid URL" — justo lo que pasaba en producción.
+  const url = new URL(`${API_BASE_URL}${path}`, window.location.origin)
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value))
@@ -94,9 +98,32 @@ export async function apiDelete<T>(path: string): Promise<T> {
   return handleResponse<T>(response)
 }
 
+/**
+ * Para una URL que ya viene absoluta desde el backend (p. ej. `cv_documento_url`,
+ * que ya trae el prefijo `/api/v1`), no una ruta relativa a construir con
+ * `buildUrl`. Se usa para los archivos privados que hace falta mostrar o imprimir
+ * en el navegador (el CV), que necesitan el header de autenticación y por eso no se
+ * pueden poner directo en un `src`.
+ */
+export async function apiGetBlob(pathAbsoluto: string): Promise<Blob> {
+  const origen = API_BASE_URL.startsWith('http') ? new URL(API_BASE_URL).origin : window.location.origin
+  const response = await fetch(new URL(pathAbsoluto, origen).toString(), { headers: { ...authHeaders() } })
+  if (response.status === 401) window.dispatchEvent(new Event('ats:unauthorized'))
+  if (!response.ok) throw new ApiError(response.status, response.statusText)
+  return response.blob()
+}
+
 export async function apiUpload<T>(path: string, file: File): Promise<T> {
   const formData = new FormData()
   formData.append('file', file)
+  const response = await fetch(buildUrl(path), { method: 'POST', headers: { ...authHeaders() }, body: formData })
+  return handleResponse<T>(response)
+}
+
+/** Para un lote: varios archivos bajo el mismo campo, como espera FastAPI con `list[UploadFile]`. */
+export async function apiUploadMuchos<T>(path: string, campo: string, archivos: File[]): Promise<T> {
+  const formData = new FormData()
+  for (const archivo of archivos) formData.append(campo, archivo)
   const response = await fetch(buildUrl(path), { method: 'POST', headers: { ...authHeaders() }, body: formData })
   return handleResponse<T>(response)
 }

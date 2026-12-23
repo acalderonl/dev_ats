@@ -32,7 +32,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
         <button
           onClick={() => {
             logout()
-            navigate('/login')
+            navigate('/')
           }}
           className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
           title="Cerrar sesión"

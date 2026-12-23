@@ -1,0 +1,139 @@
+# El ATS en el servidor. El mismo archivo sirve para desarrollo y producción: lo que
+# cambia es el `.env` de cada carpeta (plantilla en `servidor.env.example`).
+#
+# Diferencias con `docker-compose.prod.yml`, el del despliegue por zip:
+#   - No compila nada: usa las imágenes que publica GitHub Actions.
+#   - Sin `container_name` ni puertos: así caben dos ambientes en la misma máquina.
+#   - El frontend llama al backend por un nombre único (`ats-<ambiente>-backend`). En
+#     `web_network` hay otras aplicaciones con un servicio llamado `backend`, y con ese
+#     nombre a secas Docker podría mandarlo a la aplicación equivocada.
+
+# 🔴 De este nombre salen los de los volúmenes. En producción tiene que ser el del
+# proyecto que ya existe, o la aplicación arranca con una base vacía.
+name: ${PROYECTO:?falta PROYECTO}
+
+x-comun: &comun
+  restart: unless-stopped
+  # Sin límite, los registros llenan el disco en silencio.
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-entorno: &entorno
+  DATABASE_URL: postgresql://${POSTGRES_USER:-ats_user}:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ats_db}
+  SECRET_KEY: ${SECRET_KEY:?falta SECRET_KEY}
+  # «produccion» también en el ambiente de desarrollo: el otro valor crea las cuentas de
+  # demo, cuya contraseña está publicada en el repositorio.
+  ENTORNO: produccion
+  ADMIN_INICIAL_EMAIL: ${ADMIN_INICIAL_EMAIL:-}
+  ADMIN_INICIAL_PASSWORD: ${ADMIN_INICIAL_PASSWORD:-}
+  FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?falta FRONTEND_ORIGIN}
+  REDIS_URL: redis://redis:6379/0
+  MINIO_ENDPOINT: minio:9000
+  MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-ats_minio_admin}
+  MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?falta MINIO_ROOT_PASSWORD}
+  MINIO_SECURE: "false"
+
+services:
+  db:
+    <<: *comun
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ats_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-ats_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ats_user} -d ${POSTGRES_DB:-ats_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    <<: *comun
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    <<: *comun
+    image: bitnamilegacy/minio:latest
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ats_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?falta MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    <<: *comun
+    image: ${IMAGENES:?falta IMAGENES}-backend:${VERSION:?falta VERSION}
+    environment: *entorno
+    networks:
+      default:
+        aliases:
+          - ats-${AMBIENTE:?falta AMBIENTE}-backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      # Aplica las migraciones antes de responder.
+      start_period: 90s
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  celery_worker:
+    <<: *comun
+    image: ${IMAGENES:?falta IMAGENES}-backend:${VERSION:?falta VERSION}
+    command: celery -A app.celery_app worker --loglevel=info --concurrency=2
+    environment: *entorno
+    depends_on:
+      # Con la API sana, las migraciones ya están aplicadas.
+      backend:
+        condition: service_healthy
+
+  frontend:
+    <<: *comun
+    image: ${IMAGENES:?falta IMAGENES}-frontend:${VERSION:?falta VERSION}
+    environment:
+      PORT: "8080"
+      API_URL: http://ats-${AMBIENTE:?falta AMBIENTE}-backend:8000
+    networks:
+      default: {}
+      web_network:
+        aliases:
+          # A este nombre, puerto 8080, apunta Nginx Proxy Manager.
+          - ats-${AMBIENTE:?falta AMBIENTE}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      backend:
+        condition: service_healthy
+
+networks:
+  default: {}
+  web_network:
+    external: true
+
+volumes:
+  postgres_data:
+  minio_data:

@@ -1,0 +1,71 @@
+# Cómo se despliega hoy
+
+> Averiguado el 2026-12-22 y confirmado con el inventario del servidor.
+
+## Fichar en una tabla
+
+| | | Cómo se sabe |
+|---|---|---|
+| Aplicación | El ATS de la ANAI, este repositorio | `docker-compose.prod.yml`, `ESTADO.md` |
+| Dirección | https://anai.fichar.ec, responde 200 (web y API) | Comprobado |
+| Servidor | Una máquina virtual de Google Cloud | El nombre inverso de la IP es de Google |
+| DNS | Cloudflare | Comprobado |
+| Entrada pública | Nginx Proxy Manager, con certificado de Let's Encrypt | Comprobado |
+| Contenedores | `frontend`, `backend`, `celery_worker`, `db`, `redis`, `minio` | `docker-compose.prod.yml` |
+| Versión en línea | Zip 11, commit `4373065` | La web publicada es idéntica, byte a byte, y la base tiene la última migración de ese commit |
+| Carpeta y proyecto | `/opt/apps/anai-ats`, proyecto de Docker `anai-ats` | Inventario |
+
+```
+internet → Nginx Proxy Manager → ats_web_frontend → backend → PostgreSQL / Redis / MinIO
+              (web_network)          (nginx)
+```
+
+## El procedimiento
+
+1. Se crea un `dev_ats_deployN.zip` en el equipo.
+2. Se sube con el botón «Subir archivo» de la consola SSH de Google.
+3. Se descomprime encima de la carpeta de la aplicación.
+4. `docker compose -f docker-compose.prod.yml up -d --build` compila en el propio servidor.
+
+El inventario confirma que la carpeta no tiene git: es una copia por zip.
+
+## Las otras aplicaciones
+
+| Proyecto local | Repositorio | Despliegue documentado |
+|---|---|---|
+| `dev_ats` (Fichar) | `acalderonl/dev_ats` | Zip |
+| `dev_produccion` | `nutriestacionsas/dev_produccion` | Zip, en Google Cloud |
+| `Pagos_Proveedores` | Sin git | Zip, en Google Cloud, con la web ya compilada |
+| `dev_bodega` | Sin git | Tiene compose de producción; sin guía encontrada |
+| `planificacion_nutriestacion` | Sin git | Tiene compose de producción; sin guía encontrada |
+| `dev_rrhh` | `nutriestacionsas/dev_rrhh` | No consta que esté desplegado |
+
+**Ninguna comparte máquina con Fichar**: en su servidor solo están el ATS y Nginx Proxy Manager.
+Las demás se inventariarán aparte.
+
+## Qué falla en este método
+
+- **No se puede saber con certeza qué versión corre**, ni volver a la anterior con un comando.
+- **`main` no representa producción**: va 44 commits por detrás de `feat/modulo-cargos`.
+- **No hay dónde probar** antes de que lo vea el usuario.
+- **Compilar en el servidor le quita memoria** a la aplicación mientras atiende a la gente. La guía de Pagos ya
+  recoge errores 504 por esa causa.
+- **La documentación no coincide con la realidad**: `docs/DESPLIEGUE.md` describe Caddy, y
+  `scripts/actualizar.sh` necesita git, que el zip no lleva, y un `.env.produccion`, mientras
+  que la plantilla de variables indica `.env`.
+
+## Obstáculos para tener dos ambientes en la misma máquina
+
+- **Nombres fijos.** `container_name` y el puerto 8099 están escritos en el compose: un segundo
+  ambiente chocaría con el primero.
+- **El nombre `backend` se repite.** El frontend del ATS está en `web_network` y llama a
+  `http://backend:8000`. Hoy no hay otro `backend` en esa red, pero lo habría al
+  añadir otra aplicación. Cada ambiente usa ahora un nombre único.
+- **Los datos dependen del nombre del proyecto.** Docker nombra los volúmenes a partir de la
+  carpeta. Si se mueve sin fijar ese nombre, la aplicación arranca con la **base vacía**. Los
+  datos seguirían en el volumen viejo, pero parecería que se perdieron.
+
+## ¿Caben dos ambientes?
+
+Sí. El ATS usa unos 730 MB y quedan 1,9 GB de memoria disponible y 18 GB de disco. No hay memoria
+de intercambio: conviene añadirla antes de levantar el segundo ambiente.
