@@ -8,8 +8,9 @@
 **La etapa 2 está cerrada**: las 4 puertas de seguridad confirmadas, cerradas y verificadas
 levantando la imagen de producción. Los módulos de **Cargos (M1)**, **Vacantes** y **Usuarios y
 roles (M7)** están rehechos, y la aplicación lleva la **marca de la ANAI**. Una vacante ya se
-puede llevar a LinkedIn **sin aplicación aprobada**. Falta lo mismo que la semana pasada: que el
-dueño cree la máquina en Google Cloud.
+puede llevar a LinkedIn **sin aplicación aprobada**. La aplicación **ya está en línea** en
+https://anai.fichar.ec, todavía por zip. El ambiente de desarrollo ya se despliega
+desde GitHub (`deploy/`).
 
 ## Fase activa
 
@@ -19,7 +20,7 @@ dueño cree la máquina en Google Cloud.
 | **Etapa** | 5 de 6 — Salir a producción |
 | **Por qué esta** | La etapa 2 está cerrada: S.1, S.2, S.3 y S.4 hechas. Solo queda S.5 (borrar datos de un candidato), que no aplica mientras el entorno no tenga personas reales. Todo lo técnico del despliegue está escrito y ensayado. |
 | **Terminada cuando** | La aplicación responde en una URL pública y cada push la actualiza. |
-| **Te toca a ti** | Crear la máquina en **Google Cloud** y apuntarle un dominio. El paso a paso está en `docs/DESPLIEGUE.md`. (Render quedó como alternativa al final de esa guía.) |
+| **Te toca a ti** | Crear el dominio `dev-anai.fichar.ec` y probar los arreglos en desarrollo. Los pasos están en `deploy/03-activar.md`; `docs/DESPLIEGUE.md` describe un montaje con Caddy que **no es** el que está en uso. |
 
 > ⚠️ **Si el entorno no levanta**: desde el día 6 hace falta un `.env` con `SECRET_KEY`. Copia
 > `.env.example` a `.env` y genera una con

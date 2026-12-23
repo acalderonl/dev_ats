@@ -48,7 +48,8 @@ Y la variable del repositorio `DESPLIEGUE_DESARROLLO` = `si`, que enciende el de
 
 1. En Cloudflare, un registro A `dev-anai` hacia la IP del servidor.
 2. En Nginx Proxy Manager, un host `dev-anai.fichar.ec` → `ats-desarrollo`, puerto `8080`, con
-   certificado y una *Access List* con contraseña.
+   certificado. Para limitar quién entra, una *Access List* **por IP, no con contraseña**: la
+   contraseña del proxy y la sesión del ATS usan la misma cabecera (`Authorization`) y chocan.
 
 ## 6. Producción
 

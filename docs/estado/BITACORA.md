@@ -8,6 +8,34 @@ una funcionalidad que funcione.
 
 ---
 
+## 2026-12-22 — Cómo se despliega de verdad, y propuesta de dos ambientes
+
+**Fase:** D.1
+
+**Hecho**
+- Carpeta `deploy/`: estado actual, propuesta con GitHub, registro de versiones y un script de
+  inventario del servidor que solo lee.
+- Elegido que GitHub compile y el servidor solo descargue. Escritos el compose para dos ambientes,
+  el script de despliegue y el flujo de GitHub Actions.
+- Copia completa de producción, con la base restaurada para comprobarla.
+- Ambiente de desarrollo levantado en el servidor desde GitHub. Producción sigue con el zip 11.
+- Pipeline: descarte manual, borrado completo del candidato, búsqueda por nombre, retroceso de
+  etapa y match de conocimientos con IA.
+
+**Verificado**
+- https://anai.fichar.ec responde (web y API), detrás de Nginx Proxy Manager.
+- El zip 11 es idéntico al commit `4373065`.
+- El script de inventario corre contra el Docker local y no muestra valores de los `.env`.
+- 360 pruebas en verde con los arreglos del pipeline (354 en el commit `4373065`).
+- Ensayo local con los dos ambientes a la vez: instalar, actualizar sin perder datos, volver atrás
+  solo, y no volver si cambió el esquema de la base.
+
+**No verificado**
+- El match con IA contra un proveedor de verdad.
+- Restaurar los archivos de la copia: solo se restauró la base.
+
+---
+
 ## 2026-11-04 — Sesión 15 · Departamentos y convocatorias: la nueva estructura
 
 **Fase:** M1 — Cargos. Primer tramo de la reestructuración que pidió el dueño:

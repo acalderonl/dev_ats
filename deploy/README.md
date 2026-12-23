@@ -16,8 +16,8 @@ Aquí se documenta cómo llega cada aplicación al servidor. Se empieza por Fich
 | [pruebas.sh](pruebas.sh) | Las pruebas del backend dentro de la imagen |
 | [entrega.yml](../.github/workflows/entrega.yml) | El flujo de GitHub Actions |
 
-**Fase actual: 5, levantar desarrollo.** La copia completa de producción se hizo el 2026-12-22. GitHub ya construye, prueba y publica desde
-`develop`; el despliegue sigue apagado.
+**Fase actual: 5, desarrollo.** Cada push a `develop` se despliega solo. Falta su dominio.
+La copia completa de producción se hizo el 2026-12-22; el despliegue de producción sigue apagado.
 
 Aquí no se escriben contraseñas, claves, usuarios del servidor ni la salida del inventario: el
 repositorio es público.

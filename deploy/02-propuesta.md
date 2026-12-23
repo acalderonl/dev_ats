@@ -19,7 +19,7 @@ equipo → rama de trabajo → develop ──(automático)──→ desarrollo  
 | Rama | `develop` | `main` |
 | Se despliega | Con cada push, si pasan las pruebas | Al crear una versión (`v1.2.0`) |
 | Carpeta | `/opt/apps/ats/desarrollo` | `/opt/apps/ats/produccion` |
-| Dominio (a crear) | `dev-anai.fichar.ec`, con contraseña | `anai.fichar.ec` |
+| Dominio (a crear) | `dev-anai.fichar.ec` | `anai.fichar.ec` |
 | Base, archivos y claves | Propios, con datos inventados | Propios |
 
 En cada carpeta del servidor solo hay un `docker-compose.yml` y un `.env`. El código no vive ahí:
@@ -66,7 +66,7 @@ transforma datos, hay que restaurar la copia: por eso el paso 2 no se salta.
 | 2 | Crear `develop` a partir de lo que está en producción y poner `main` al día. **`develop` hecho** | Ninguno |
 | 3 | Compose sin nombres fijos y con nombre de proyecto explícito. **Hecho** | Ninguno |
 | 4 | GitHub Actions: pruebas e imágenes. **Hecho** | Ninguno |
-| 5 | Levantar desarrollo | Bajo: comparte memoria |
+| 5 | Levantar desarrollo. **Hecho el 2026-12-22**; falta el dominio | Bajo: comparte memoria |
 | 6 | Pasar producción al sistema nuevo, conservando sus volúmenes | **El único delicado**: con copia y en horario acordado |
 | 7 | Repetir con las otras aplicaciones, una por una | Por aplicación |
 
