@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  BadgeCheck,
   Calendar,
+  CalendarClock,
   ClipboardCheck,
   FileText,
   GraduationCap,
@@ -16,11 +18,14 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useDataStore } from '@/store/dataStore'
-import { PIPELINE_STAGES } from '@/lib/pipelineStages'
+import { fechaYHora } from '@/lib/fechas'
+import { pideAgendarEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
 import { experienciaTotal, formacionMasAlta, ultimaExperiencia } from '@/lib/perfilCandidato'
 import { VisorDeCv } from '@/components/common/VisorDeCv'
+import { ReproductorDeVideo } from '@/components/common/ReproductorDeVideo'
 import { AvatarIniciales } from '@/components/common/AvatarIniciales'
 import { AnilloPorcentaje } from '@/components/common/AnilloPorcentaje'
+import { AntecedentesPenales } from '@/components/kanban/AntecedentesPenales'
 import { EnlaceCorreo } from '@/components/common/EnlaceCorreo'
 import { postulacionesService } from '@/services/postulacionesService'
 import { ApiError } from '@/lib/apiClient'
@@ -64,6 +69,7 @@ export function DetalleCandidatoPanel() {
     detalleCandidatoCargando,
     cerrarDetalleCandidato,
     movePostulacionStage,
+    abrirAgenda,
     abrirDetalleCandidato,
     evaluacionesPorPostulacion,
     fetchEvaluaciones,
@@ -122,6 +128,7 @@ export function DetalleCandidatoPanel() {
 
   async function cambiarEtapa(nuevo: EstadoPipeline) {
     if (!p) return
+    if (pideAgendarEntrevista(p, nuevo)) return abrirAgenda(p)
     try {
       await movePostulacionStage(p.id, nuevo)
       toast.success('Etapa actualizada')
@@ -234,6 +241,9 @@ export function DetalleCandidatoPanel() {
   // Cada curso/diplomado de "formación complementaria" trae su propio certificado
   // (a diferencia de `documento_nivel_educacion_url`, que es uno solo por postulación).
   const certificados = p ? p.postulante.formacion_complementaria.filter((f) => f.certificado_url) : []
+  // Cada pregunta del paso 4 se pudo omitir por separado: solo tiene sentido
+  // mostrar un reproductor para las que sí trajeron video.
+  const videosRespondidos = p ? p.video_respuestas.filter((vr) => vr.video_url) : []
 
   return createPortal(
     <div className="fixed inset-0 z-40 flex justify-end">
@@ -260,7 +270,14 @@ export function DetalleCandidatoPanel() {
                     <h2 className="text-base font-semibold text-white">
                       {p.postulante_nombres} {p.postulante_apellidos}
                     </h2>
-                    <p className="text-sm text-brand-200">{p.vacante_titulo}</p>
+                    <p className="flex items-center gap-1.5 text-sm text-brand-200">
+                      {p.vacante_titulo}
+                      {p.es_interna && (
+                        <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-amber-200">
+                          Interno
+                        </span>
+                      )}
+                    </p>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -327,6 +344,28 @@ export function DetalleCandidatoPanel() {
                   </option>
                 ))}
               </select>
+
+              {p.estado_pipeline === 'entrevista' && (
+                <div className="flex items-center justify-between gap-3 rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-800">
+                  {p.entrevista ? (
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 font-medium">
+                        <CalendarClock size={14} className="shrink-0" /> {fechaYHora(p.entrevista.fecha_hora)}
+                      </p>
+                      <p className="text-xs">Entrevista: {p.entrevista.entrevistador_nombre}</p>
+                    </div>
+                  ) : (
+                    <p>Entrevista sin agendar</p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => abrirAgenda(p)}
+                    className="shrink-0 text-xs font-semibold text-brand-700 hover:underline"
+                  >
+                    {p.entrevista ? 'Cambiar' : 'Agendar'}
+                  </button>
+                </div>
+              )}
 
               <div className="flex gap-1 border-b border-slate-100">
                 {PESTANAS.map((t) => (
@@ -447,6 +486,26 @@ export function DetalleCandidatoPanel() {
                         <span className="text-xs text-slate-400">Ver</span>
                       </button>
                     )}
+                    {p.titulo_senescyt && (
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-slate-700">
+                        <p className="flex items-center gap-1.5 font-medium text-emerald-800">
+                          <BadgeCheck size={14} /> Certificado de título reconocido
+                        </p>
+                        <ul className="mt-1 space-y-1">
+                          {p.titulo_senescyt.titulos.map((t) => (
+                            <li key={t.numero_registro}>
+                              <span className="font-medium">{t.titulo}</span>
+                              {t.institucion && ` · ${t.institucion}`}
+                              <span className="block text-slate-500">Registro {t.numero_registro}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="mt-1 text-slate-500">
+                          Formato y cédula coinciden. Para confirmar que es auténtico, consulta el registro en el portal
+                          oficial.
+                        </p>
+                      </div>
+                    )}
                     {certificados.map((f, i) => (
                       <button
                         key={i}
@@ -460,12 +519,36 @@ export function DetalleCandidatoPanel() {
                         <span className="shrink-0 text-xs text-slate-400">Ver</span>
                       </button>
                     ))}
+                    <AntecedentesPenales key={p.id} postulacion={p} />
                     {p.acepto_privacidad_en && (
                       <p className="text-xs text-slate-400">
                         Consentimiento registrado el {new Date(p.acepto_privacidad_en).toLocaleDateString('es-EC')}
                       </p>
                     )}
                   </div>
+
+                  {p.es_interna && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          Video de respuesta
+                        </h3>
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700">
+                          Postulación interna
+                        </span>
+                      </div>
+                      {videosRespondidos.length === 0 ? (
+                        <p className="text-sm text-slate-400">No grabó ningún video (el paso era opcional).</p>
+                      ) : (
+                        videosRespondidos.map((vr, i) => (
+                          <div key={i} className="space-y-1.5">
+                            <p className="text-sm text-slate-600">{vr.pregunta}</p>
+                            <ReproductorDeVideo url={vr.video_url as string} />
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

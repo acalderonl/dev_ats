@@ -53,10 +53,28 @@ export default {
           '0%, 100%': { transform: 'translate(0, 0)' },
           '50%': { transform: 'translate(0, -18px)' },
         },
+        // El veredicto del certificado de título (`ValidadorDeTitulo`).
+        escanear: {
+          '0%, 100%': { transform: 'translateY(4px)' },
+          '50%': { transform: 'translateY(58px)' },
+        },
+        sello: {
+          '0%': { transform: 'scale(0.6)', opacity: '0' },
+          '60%': { transform: 'scale(1.12)', opacity: '1' },
+          '100%': { transform: 'scale(1)' },
+        },
+        sacudir: {
+          '0%, 100%': { transform: 'translateX(0)' },
+          '20%, 60%': { transform: 'translateX(-6px)' },
+          '40%, 80%': { transform: 'translateX(6px)' },
+        },
       },
       animation: {
         'desplegar-arriba': 'desplegarArriba 220ms ease-out',
         'aparece-arriba': 'apareceArriba 600ms ease-out both',
+        escanear: 'escanear 1.6s ease-in-out infinite',
+        sello: 'sello 500ms ease-out both',
+        sacudir: 'sacudir 450ms ease-in-out 700ms both',
         flotar: 'flotar 9s ease-in-out infinite',
         'flotar-lento': 'flotar 13s ease-in-out infinite',
       },

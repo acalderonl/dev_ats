@@ -5,15 +5,19 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.schemas.cargo import PreguntaFiltroOut
+from app.schemas.entrevista import EntrevistaAgendar, EntrevistaOut
 from app.schemas.postulante import PostulanteOut, VideoRespuesta
+from app.schemas.titulo import CertificadoDeTitulo
+from app.schemas.verificacion import AntecedentesOut
+from app.services import verificacion_service
 
 EstadoPipeline = Literal[
     "pendiente_autorizacion",
     "postulacion_revisada",
     "en_revision",
     "preseleccionado",
-    "evaluaciones",
     "entrevista",
+    "evaluaciones",
     "contratado",
     "descartado",
 ]
@@ -32,6 +36,7 @@ class PostulacionOut(BaseModel):
     respuestas_filtro: dict | None
     video_respuestas: list[VideoRespuesta] = []
     documento_nivel_educacion_url: str | None = None
+    titulo_senescyt: CertificadoDeTitulo | None = None
     autorizado_por: UUID | None
     fecha_autorizacion: datetime | None
     estado_pipeline: str
@@ -44,6 +49,11 @@ class PostulacionOut(BaseModel):
     postulante_nombres: str
     postulante_apellidos: str
     vacante_titulo: str
+    es_interna: bool
+    # `None` mientras nadie haya registrado el certificado de antecedentes.
+    antecedentes: AntecedentesOut | None = None
+    # `None` mientras no se haya agendado.
+    entrevista: EntrevistaOut | None = None
 
     @classmethod
     def from_orm_enriquecido(cls, postulacion) -> "PostulacionOut":
@@ -57,6 +67,7 @@ class PostulacionOut(BaseModel):
             respuestas_filtro=postulacion.respuestas_filtro,
             video_respuestas=postulacion.video_respuestas,
             documento_nivel_educacion_url=postulacion.documento_nivel_educacion_url,
+            titulo_senescyt=postulacion.titulo_senescyt,
             autorizado_por=postulacion.autorizado_por,
             fecha_autorizacion=postulacion.fecha_autorizacion,
             estado_pipeline=postulacion.estado_pipeline,
@@ -69,6 +80,9 @@ class PostulacionOut(BaseModel):
             postulante_nombres=postulacion.postulante.nombres,
             postulante_apellidos=postulacion.postulante.apellidos,
             vacante_titulo=convocatoria.vacante.titulo,
+            es_interna=postulacion.es_interna,
+            antecedentes=verificacion_service.antecedentes_de(postulacion),
+            entrevista=EntrevistaOut.model_validate(postulacion.entrevista) if postulacion.entrevista else None,
         )
 
 
@@ -100,3 +114,5 @@ class PostulacionDetalleOut(PostulacionOut):
 
 class PipelineStatusUpdate(BaseModel):
     estado_pipeline: EstadoPipeline
+    # Obligatoria para entrar a "entrevista"; en el resto de etapas se ignora.
+    entrevista: EntrevistaAgendar | None = None

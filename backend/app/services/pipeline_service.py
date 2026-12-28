@@ -15,6 +15,9 @@ reclutador puede equivocarse al arrastrar una tarjeta). Dos excepciones, por ser
 estados definitivos y no solo el último paso del orden: una vez "contratado" no se
 puede mover a ningún otro estado (cuenta contra el cupo de plazas de la vacante,
 ver `verificar_cupo_de_plazas`), y una vez "descartado" tampoco se puede reactivar.
+Y una condición para avanzar: nadie llega a "preseleccionado" sin los antecedentes
+penales subidos (ver `verificar_antecedentes_subidos`), ni entra a "entrevista" sin
+fecha, hora y entrevistador (ver `entrevista_service.agendar_al_mover`).
 """
 
 from fastapi import HTTPException, status
@@ -23,13 +26,15 @@ from sqlalchemy.orm import Session
 
 from app.models.convocatoria import Convocatoria
 from app.models.postulacion import Postulacion
+from app.services import verificacion_service
 
+# La entrevista va antes que las evaluaciones (pedido del dueño, 2026-12-27).
 ORDERED_STAGES = [
     "postulacion_revisada",
     "en_revision",
     "preseleccionado",
-    "evaluaciones",
     "entrevista",
+    "evaluaciones",
     "contratado",
 ]
 
@@ -63,6 +68,30 @@ def validate_transition(estado_actual: str, estado_destino: str) -> None:
 
     # Entre el resto de etapas no hay restricción de orden: adelante o atrás, da
     # igual (ver docstring del módulo).
+
+
+def verificar_antecedentes_subidos(db: Session, postulacion: Postulacion, estado_destino: str) -> None:
+    """Nadie pasa a "preseleccionado" sin el archivo de antecedentes penales (regla del
+    dueño, 2026-12-27). Que tenga observación no lo impide: la tarjeta queda marcada.
+
+    También vale para las etapas siguientes, o bastaría con saltarse la columna. No se
+    aplica a descartar, a retroceder ni a quien ya había pasado de ahí antes de la regla.
+    """
+    if estado_destino not in ORDERED_STAGES or postulacion.estado_pipeline not in ORDERED_STAGES:
+        return
+    limite = ORDERED_STAGES.index("preseleccionado")
+    if not (ORDERED_STAGES.index(postulacion.estado_pipeline) < limite <= ORDERED_STAGES.index(estado_destino)):
+        return
+
+    antecedentes = verificacion_service.verificacion_de_antecedentes(db, postulacion.id)
+    if antecedentes is None or antecedentes.documento_url is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Primero sube la validación de antecedentes penales en el panel del candidato. "
+                "Sin ella no puede pasar a Preseleccionado."
+            ),
+        )
 
 
 def verificar_cupo_de_plazas(db: Session, postulacion: Postulacion, estado_destino: str) -> None:

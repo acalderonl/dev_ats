@@ -19,3 +19,34 @@ body {
 ::-webkit-scrollbar-thumb {
   @apply bg-slate-300 rounded-full;
 }
+
+/* Un trazo SVG que se dibuja solo (el check o la X de `ValidadorDeTitulo`). Necesita
+   `pathLength={1}` en el elemento. */
+.trazo {
+  stroke-dasharray: 1;
+  animation: dibujar 400ms ease-out both;
+}
+.trazo-despues {
+  animation-delay: 350ms;
+}
+.trazo-final {
+  animation-delay: 550ms;
+}
+@keyframes dibujar {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  1% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trazo {
+    animation: none;
+  }
+}

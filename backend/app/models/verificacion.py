@@ -15,8 +15,8 @@ class VerificacionPostulante(Base):
     (SENESCYT, Ministerio del Interior) exigen CAPTCHA y no tienen una API pública, así
     que quien consulta sigue siendo el reclutador. Lo que automatiza esta tabla es dos
     cosas: 1) recordarle al reclutador que faltan por verificar, creando una fila
-    `pendiente` por cada tipo apenas la postulación entra a `evaluaciones`
-    (`verificacion_service.ETAPA_DISPARADORA`), y 2) leerle el documento que descargó
+    `pendiente` por cada tipo apenas la postulación pasa de preselección
+    (`verificacion_service.ETAPAS_DISPARADORAS`), y 2) leerle el documento que descargó
     de esa consulta (vía IA, igual que el CV) para no tener que transcribirlo a mano.
     La fila nunca pasa a `completada` sola: eso lo confirma el reclutador.
     """

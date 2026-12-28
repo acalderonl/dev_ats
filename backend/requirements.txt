@@ -22,6 +22,8 @@ httpx==0.28.0
 # acepta un documento tal cual (necesita poppler-utils instalado, ver Dockerfile).
 anthropic==1.14.0
 pdf2image==1.17.0
+# Lee el QR del certificado de título (app/services/titulo_senescyt_service.py).
+zxing-cpp==3.2.2
 # Importación masiva de candidatos (app/tasks): procesa muchos archivos en segundo
 # plano sin bloquear la petición que los sube.
 celery==5.4.0

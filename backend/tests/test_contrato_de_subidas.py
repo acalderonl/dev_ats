@@ -36,6 +36,12 @@ RUTAS_DE_LOTE = {
     ("POST", "/api/v1/convocatorias/{convocatoria_id}/importaciones"): ["archivos"],
 }
 
+# Un solo archivo (campo `file`, el de siempre) que además necesita un dato de texto.
+RUTAS_CON_DATOS = {
+    ("POST", "/api/v1/public/validar-titulo"): ["file", "cedula"],
+    ("POST", "/api/v1/postulaciones/{postulacion_id}/antecedentes"): ["file", "observacion"],
+}
+
 
 def test_todas_las_rutas_de_subida_usan_el_mismo_campo(client):
     """Ninguna ruta de un solo archivo puede llamar a su campo de otra manera.
@@ -55,7 +61,7 @@ def test_todas_las_rutas_de_subida_usan_el_mismo_campo(client):
                 continue
             referencia = cuerpo["schema"].get("$ref", "").rsplit("/", 1)[-1]
             propiedades = list(esquema["components"]["schemas"][referencia]["properties"])
-            esperadas = RUTAS_DE_LOTE.get((metodo.upper(), ruta), ["file"])
+            esperadas = (RUTAS_DE_LOTE | RUTAS_CON_DATOS).get((metodo.upper(), ruta), ["file"])
             if propiedades != esperadas:
                 discrepantes.append(f"{metodo.upper()} {ruta} -> {propiedades}")
 

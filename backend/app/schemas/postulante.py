@@ -114,6 +114,8 @@ class PostularRequest(BaseModel):
     # trata), no este esquema.
     documento_nivel_educacion_url: str | None = None
     origen: str = "Directo"
+    # "interno" si llegó por el portal interno (ver `_es_canal_interno` en `public.py`).
+    canal: str | None = None
     # 'manual' o 'cv': queda guardado para saber si una ficha la revisó alguien o la
     # rellenó la lectura automática sin que nadie la mirara.
     origen_datos: str = "manual"

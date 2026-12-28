@@ -38,12 +38,18 @@ class Postulacion(Base):
     # solo campo por postulación, no uno por fila de educación: ver el docstring de
     # `public.py:postular`.
     documento_nivel_educacion_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Lo que decía el certificado oficial de títulos al postular (`CertificadoDeTitulo`).
+    # `None` si no se exigía, o si el documento es de un nivel que la SENESCYT no registra.
+    titulo_senescyt: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     autorizado_por: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=True
     )
     fecha_autorizacion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     estado_pipeline: Mapped[str] = mapped_column(String(50), default="pendiente_autorizacion")
     origen: Mapped[str] = mapped_column(String(20), default="Directo")
+    # Si la persona llegó por el portal interno. Se guarda al postular porque una vacante
+    # mixta usa el mismo enlace para los dos públicos y después ya no se puede deducir.
+    es_interna: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     match_score: Mapped[int | None] = mapped_column(Numeric(5, 2), nullable=True)
     # Lo calcula `scoring_service.calcular_match` (educación + experiencia +
     # preguntas filtro). No mueve `estado_pipeline`: sigue siendo una postulación
@@ -73,6 +79,11 @@ class Postulacion(Base):
 
     convocatoria: Mapped["Convocatoria"] = relationship(back_populates="postulaciones")  # noqa: F821
     postulante: Mapped["Postulante"] = relationship(back_populates="postulaciones")  # noqa: F821
+    # Solo para leerlas: se crean y se borran por su cuenta (la base las borra en cascada).
+    verificaciones: Mapped[list["VerificacionPostulante"]] = relationship(viewonly=True)  # noqa: F821
+    entrevista: Mapped["Entrevista | None"] = relationship(  # noqa: F821
+        back_populates="postulacion", cascade="all, delete-orphan"
+    )
     evaluaciones: Mapped[list["Evaluacion"]] = relationship(  # noqa: F821
         back_populates="postulacion", cascade="all, delete-orphan"
     )

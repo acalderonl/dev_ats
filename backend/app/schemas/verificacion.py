@@ -22,6 +22,14 @@ class VerificacionOut(BaseModel):
     creado_en: datetime
 
 
+class AntecedentesOut(BaseModel):
+    """El certificado de antecedentes, resumido para la tarjeta y el panel del pipeline."""
+
+    documento_url: str | None
+    observacion: str | None
+    con_observacion: bool
+
+
 class VerificacionActualizar(BaseModel):
     """Lo que confirma el reclutador. Marca la fila como completada."""
 

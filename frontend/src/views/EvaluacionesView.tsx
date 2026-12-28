@@ -13,7 +13,7 @@ function errorMessage(err: unknown): string {
   return err instanceof ApiError ? err.message : 'Ocurrió un error inesperado'
 }
 
-const EVALUABLES: Postulacion['estado_pipeline'][] = ['evaluaciones', 'entrevista', 'contratado', 'descartado']
+const EVALUABLES: Postulacion['estado_pipeline'][] = ['entrevista', 'evaluaciones', 'contratado', 'descartado']
 
 export function EvaluacionesView() {
   const { postulaciones, evaluacionesPorPostulacion, fetchPostulaciones, fetchEvaluaciones, addEvaluacion } = useDataStore()

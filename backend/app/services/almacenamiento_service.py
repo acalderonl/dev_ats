@@ -318,6 +318,14 @@ async def guardar_cv(archivo: UploadFile) -> str:
     return _url_privada(nombre)
 
 
+def guardar_pdf_de_candidato(contenido: bytes) -> str:
+    """Para un PDF que ya se leyó entero y se validó (el certificado de título)."""
+    nombre = _subir_bytes(
+        contenido, bucket=get_settings().minio_bucket_postulantes, extension=".pdf", tipo_mime="application/pdf"
+    )
+    return _url_privada(nombre)
+
+
 async def guardar_video_de_postulante(archivo: UploadFile) -> str:
     """Guarda una videorespuesta (paso 4 de la postulación a una vacante interna).
 

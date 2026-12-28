@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
 import { Draggable } from '@hello-pangea/dnd'
-import { Briefcase, Trash2 } from 'lucide-react'
+import { Briefcase, CalendarClock, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/common/Badge'
 import { AvatarIniciales } from '@/components/common/AvatarIniciales'
 import { AnilloPorcentaje } from '@/components/common/AnilloPorcentaje'
 import { useDataStore } from '@/store/dataStore'
-import { esRetroceso, PIPELINE_STAGES } from '@/lib/pipelineStages'
+import { fechaYHora } from '@/lib/fechas'
+import { esRetroceso, pideAgendarEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
 import { ApiError } from '@/lib/apiClient'
 import type { Postulacion } from '@/types'
 
@@ -19,6 +20,7 @@ const ESPERA_DOBLE_CLIC_MS = 220
 export function KanbanCard({ postulacion, index }: { postulacion: Postulacion; index: number }) {
   const abrirDetalleCandidato = useDataStore((s) => s.abrirDetalleCandidato)
   const movePostulacionStage = useDataStore((s) => s.movePostulacionStage)
+  const abrirAgenda = useDataStore((s) => s.abrirAgenda)
   const descartarManualPostulacion = useDataStore((s) => s.descartarManualPostulacion)
   const deshacerDescarteManualPostulacion = useDataStore((s) => s.deshacerDescarteManualPostulacion)
   const borrarPostulacionCompleta = useDataStore((s) => s.borrarPostulacionCompleta)
@@ -53,6 +55,7 @@ export function KanbanCard({ postulacion, index }: { postulacion: Postulacion; i
   async function moverA(etiqueta: string, estado: Postulacion['estado_pipeline']) {
     setMenuAbierto(false)
     if (estado === postulacion.estado_pipeline) return
+    if (pideAgendarEntrevista(postulacion, estado)) return abrirAgenda(postulacion)
     const pregunta = esRetroceso(postulacion.estado_pipeline, estado)
       ? `Esto es un retroceso: ¿mover esta postulación de vuelta a "${etiqueta}"?`
       : '¿Está seguro de avanzar con este candidato a la siguiente etapa?'
@@ -112,13 +115,15 @@ export function KanbanCard({ postulacion, index }: { postulacion: Postulacion; i
           onClick={alSoltarClic}
           onDoubleClick={alDobleClic}
           className={`relative mb-2 cursor-pointer rounded-lg border p-3 shadow-sm transition-shadow ${
-            postulacion.descartado_manual
-              ? 'border-red-300 bg-red-50/60'
-              : postulacion.rescatado
-                ? 'border-rose-300 bg-rose-50'
-                : postulacion.descartado_automatico
-                  ? 'border-red-200 bg-red-50/40'
-                  : 'border-slate-200 bg-white'
+            postulacion.antecedentes?.con_observacion
+              ? 'border-orange-400 bg-orange-100'
+              : postulacion.descartado_manual
+                ? 'border-red-300 bg-red-50/60'
+                : postulacion.rescatado
+                  ? 'border-rose-300 bg-rose-50'
+                  : postulacion.descartado_automatico
+                    ? 'border-red-200 bg-red-50/40'
+                    : 'border-slate-200 bg-white'
           } ${snapshot.isDragging ? 'shadow-md ring-2 ring-brand-300' : ''}`}
         >
           <div className="flex items-start justify-between gap-2">
@@ -149,9 +154,27 @@ export function KanbanCard({ postulacion, index }: { postulacion: Postulacion; i
           <p className="mt-1.5 flex items-center gap-1 text-xs text-slate-500">
             <Briefcase size={12} /> {postulacion.vacante_titulo}
           </p>
+          {postulacion.estado_pipeline === 'entrevista' && postulacion.entrevista && (
+            <div className="mt-2 rounded-md bg-brand-50 px-2 py-1.5 text-xs text-brand-800">
+              <p className="flex items-center gap-1 font-medium">
+                <CalendarClock size={12} className="shrink-0" /> {fechaYHora(postulacion.entrevista.fecha_hora)}
+              </p>
+              <p className="mt-0.5 truncate">Entrevista: {postulacion.entrevista.entrevistador_nombre}</p>
+            </div>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <Badge tone={ORIGEN_TONE[postulacion.origen] ?? 'slate'}>{postulacion.origen}</Badge>
+            {postulacion.es_interna && <Badge tone="amber">Interno</Badge>}
+            {postulacion.antecedentes?.con_observacion && <Badge tone="orange">Con observación</Badge>}
           </div>
+          {postulacion.antecedentes?.con_observacion && postulacion.antecedentes.observacion && (
+            <p
+              title={postulacion.antecedentes.observacion}
+              className="mt-2 line-clamp-2 break-words text-xs text-orange-900"
+            >
+              {postulacion.antecedentes.observacion}
+            </p>
+          )}
 
           {menuAbierto && (
             <div

@@ -1,3 +1,6 @@
+from tests.test_pipeline import datos_de_entrevista, subir_antecedentes
+
+
 def _postular(client, vacante, sufijo, cedula):
     respuesta = client.post(
         f"/api/v1/public/vacantes/{vacante['slug']}/postular",
@@ -23,9 +26,10 @@ def _postulacion_de(client, reclutador_headers, vacante, postulante_id) -> str:
 
 def _hasta_entrevista(client, reclutador_headers, postulacion_id):
     client.post(f"/api/v1/postulaciones/{postulacion_id}/autorizar", headers=reclutador_headers)
+    subir_antecedentes(client, reclutador_headers, postulacion_id)
     client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
-        json={"estado_pipeline": "entrevista"},
+        json={"estado_pipeline": "entrevista", "entrevista": datos_de_entrevista(client, reclutador_headers)},
         headers=reclutador_headers,
     )
 
