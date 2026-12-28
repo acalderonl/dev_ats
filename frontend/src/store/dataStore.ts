@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  AgendaDeEntrevista,
   Cargo,
   CatalogoItem,
   CatalogoTipo,
@@ -26,6 +27,7 @@ import {
 } from '@/services/vacantesService'
 import { postulacionesService } from '@/services/postulacionesService'
 import { contactosService } from '@/services/contactosService'
+import { entrevistasService } from '@/services/entrevistasService'
 import { usuariosService } from '@/services/usuariosService'
 
 interface DataState {
@@ -38,6 +40,8 @@ interface DataState {
   verificacionesPorPostulacion: Record<string, Verificacion[]>
   detalleCandidato: PostulacionDetalle | null
   detalleCandidatoCargando: boolean
+  /** El candidato cuya entrevista se está agendando: abre el modal. */
+  agendando: Postulacion | null
   usuarios: Usuario[]
 
   fetchCargos: () => Promise<void>
@@ -79,6 +83,10 @@ interface DataState {
   fetchPostulaciones: (filters?: { vacante_id?: string }) => Promise<void>
   rescatarPostulacion: (id: string) => Promise<void>
   movePostulacionStage: (id: string, estado: EstadoPipeline) => Promise<void>
+  abrirAgenda: (postulacion: Postulacion) => void
+  cerrarAgenda: () => void
+  /** Agenda y pasa a "entrevista"; si ya estaba en esa etapa, solo cambia los datos. */
+  agendarEntrevista: (postulacion: Postulacion, datos: AgendaDeEntrevista) => Promise<void>
   descartarManualPostulacion: (id: string) => Promise<void>
   deshacerDescarteManualPostulacion: (id: string) => Promise<void>
   borrarPostulacionCompleta: (id: string) => Promise<void>
@@ -94,6 +102,8 @@ interface DataState {
   abrirDetalleCandidato: (postulacionId: string) => Promise<void>
   cerrarDetalleCandidato: () => void
   generarAnalisisIA: (postulacionId: string) => Promise<void>
+
+  registrarAntecedentes: (postulacionId: string, file: File | null, observacion: string) => Promise<void>
 
   fetchVerificaciones: (postulacionId: string) => Promise<void>
   subirDocumentoVerificacion: (postulacionId: string, verificacionId: string, file: File) => Promise<void>
@@ -125,6 +135,7 @@ export const useDataStore = create<DataState>((set, get) => ({
   verificacionesPorPostulacion: {},
   detalleCandidato: null,
   detalleCandidatoCargando: false,
+  agendando: null,
   usuarios: [],
 
   fetchCargos: async () => set({ cargos: await cargosService.list() }),
@@ -235,6 +246,26 @@ export const useDataStore = create<DataState>((set, get) => ({
     await postulacionesService.cambiarEstado(id, estado)
     await get().fetchPostulaciones()
   },
+  abrirAgenda: (postulacion) => set({ agendando: postulacion }),
+  cerrarAgenda: () => set({ agendando: null }),
+  agendarEntrevista: async ({ id, estado_pipeline }, datos) => {
+    const actualizada =
+      estado_pipeline === 'entrevista'
+        ? await entrevistasService.reagendar(id, datos)
+        : await postulacionesService.cambiarEstado(id, 'entrevista', datos)
+    set((s) => ({
+      agendando: null,
+      detalleCandidato:
+        s.detalleCandidato?.id === id
+          ? {
+              ...s.detalleCandidato,
+              estado_pipeline: actualizada.estado_pipeline,
+              entrevista: actualizada.entrevista,
+            }
+          : s.detalleCandidato,
+    }))
+    await get().fetchPostulaciones()
+  },
   descartarManualPostulacion: async (id) => {
     const actualizada = await postulacionesService.descartarManual(id)
     set((s) =>
@@ -249,6 +280,15 @@ export const useDataStore = create<DataState>((set, get) => ({
     set((s) =>
       s.detalleCandidato?.id === id
         ? { detalleCandidato: { ...s.detalleCandidato, descartado_manual: actualizada.descartado_manual } }
+        : {}
+    )
+    await get().fetchPostulaciones()
+  },
+  registrarAntecedentes: async (id, file, observacion) => {
+    const actualizada = await postulacionesService.registrarAntecedentes(id, file, observacion)
+    set((s) =>
+      s.detalleCandidato?.id === id
+        ? { detalleCandidato: { ...s.detalleCandidato, antecedentes: actualizada.antecedentes } }
         : {}
     )
     await get().fetchPostulaciones()

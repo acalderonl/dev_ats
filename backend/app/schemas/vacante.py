@@ -176,6 +176,9 @@ class VacantePublicaOut(BaseModel):
     cargo_mision: str | None = None
     cargo_actividades: list[Actividad] = []
     niveles_educacion: list[NivelDelCargoOut] = []
+    # Si el documento de educación que se exige es el certificado oficial de títulos. Un
+    # cargo que pide el documento del bachillerato no: la SENESCYT no lo registra.
+    exige_titulo_senescyt: bool = False
     titulos: list[ItemDeEducacionOut] = []
     areas_academicas: list[ItemDeEducacionOut] = []
     experiencia_requerida: str | None = None

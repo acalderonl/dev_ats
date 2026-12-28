@@ -242,7 +242,7 @@ volumes:
 * **`PATCH /api/v1/postulaciones/{id}/pipeline-status`**
   * **Descripción**: Cambia el estado del candidato en el tablero Kanban.
   * **Restricción**: Solo permitido si la postulación ya fue **autorizada previamente**.
-  * **Estados permitidos**: `postulacion_revisada` -> `en_revision` -> `preseleccionado` -> `evaluaciones` -> `entrevista` -> `contratado` / `descartado`.
+  * **Estados permitidos**: `postulacion_revisada` -> `en_revision` -> `preseleccionado` -> `entrevista` -> `evaluaciones` -> `contratado` / `descartado`.
 
 ---
 

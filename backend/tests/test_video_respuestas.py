@@ -133,3 +133,41 @@ def test_un_archivo_que_no_es_video_se_rechaza(client):
         files={"file": ("x.webm", io.BytesIO(b"esto no es un video"), "video/webm")},
     )
     assert respuesta.status_code == 400
+
+
+def _postulacion_de(client, headers, vacante, postulante_id):
+    lista = client.get("/api/v1/postulaciones", params={"vacante_id": vacante["id"]}, headers=headers).json()
+    return next(p for p in lista if p["postulante_id"] == postulante_id)
+
+
+def test_en_una_mixta_solo_es_interna_quien_llega_por_el_portal_interno(
+    client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante
+):
+    vacante = crear_vacante(
+        crear_cargo(unique_suffix)["id"], estado="abierta", visible_publica=True, visible_interna=True
+    )
+    videos = [{"pregunta": "¿Por qué?", "video_url": "/api/v1/archivos/postulantes/x.webm", "omitida": False}]
+    interno = _postular(
+        client, vacante["slug"], cedula=f"23{unique_suffix[:8]}", canal="interno", video_respuestas=videos
+    ).json()
+    externo = _postular(client, vacante["slug"], cedula=f"24{unique_suffix[:8]}").json()
+
+    del_interno = _postulacion_de(client, reclutador_headers, vacante, interno["id"])
+    assert del_interno["es_interna"] is True
+    detalle = client.get(f"/api/v1/postulaciones/{del_interno['id']}/detalle", headers=reclutador_headers).json()
+    assert detalle["es_interna"] is True
+    assert detalle["video_respuestas"] == videos
+    assert _postulacion_de(client, reclutador_headers, vacante, externo["id"])["es_interna"] is False
+
+
+def test_es_interna_segun_la_visibilidad_de_la_vacante(
+    client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante
+):
+    """Puramente interna: siempre. Puramente pública: nunca, aunque se mande el canal."""
+    interna = _vacante_interna(crear_cargo, crear_vacante, unique_suffix)
+    publica = crear_vacante(crear_cargo(f"{unique_suffix}b")["id"], estado="abierta")
+    a = _postular(client, interna["slug"], cedula=f"25{unique_suffix[:8]}").json()
+    b = _postular(client, publica["slug"], cedula=f"26{unique_suffix[:8]}", canal="interno").json()
+
+    assert _postulacion_de(client, reclutador_headers, interna, a["id"])["es_interna"] is True
+    assert _postulacion_de(client, reclutador_headers, publica, b["id"])["es_interna"] is False

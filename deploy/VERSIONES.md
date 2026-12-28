@@ -4,7 +4,8 @@ Una fila por cada subida a producción, la más nueva arriba.
 
 | Versión | Fecha | Commit | Qué cambió | Resultado |
 |---|---|---|---|---|
-| zip 11 | 2026-12-10 | `4373065` | Pipeline, IA, importación y portal público | En línea. La web publicada es idéntica a la de este commit y la migración de la base coincide |
+| v1.0.0 | entre 2026-12-23 y 2026-12-27 | `4f62c80` | Descarte manual, borrado completo, búsqueda por nombre, retroceso de etapa y match con IA | En línea. La web publicada es idéntica a la de este commit |
+| zip 11 | 2026-12-10 | `4373065` | Pipeline, IA, importación y portal público | Reemplazada. La web publicada era idéntica a la de este commit y la migración de la base coincide |
 
 ## Antes del registro
 
@@ -20,7 +21,7 @@ al servidor ni se ha comprobado a qué commit corresponden.
 
 ## Numeración a partir de ahora
 
-La primera versión del sistema nuevo será `v1.0.0`.
+La primera versión del sistema nuevo es `v1.0.0`.
 
 - `v1.0.1`: corrección.
 - `v1.1.0`: función nueva.

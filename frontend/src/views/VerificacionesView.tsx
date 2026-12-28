@@ -6,16 +6,17 @@ import { Badge } from '@/components/common/Badge'
 import { EmptyState } from '@/components/common/EmptyState'
 import { useDataStore } from '@/store/dataStore'
 import { ApiError } from '@/lib/apiClient'
+import { URL_ANTECEDENTES_PENALES, URL_CONSULTA_DE_TITULOS } from '@/lib/portalesOficiales'
 import type { Postulacion, TipoVerificacion, Verificacion } from '@/types'
 
 function errorMessage(err: unknown): string {
   return err instanceof ApiError ? err.message : 'Ocurrió un error inesperado'
 }
 
-// Mismas etapas que miran las evaluaciones: desde que entra a `evaluaciones` en
-// adelante (ver `verificacion_service.ETAPA_DISPARADORA` en el backend, que es quien
+// Mismas etapas que miran las evaluaciones: desde que pasa de preselección en
+// adelante (ver `verificacion_service.ETAPAS_DISPARADORAS` en el backend, que es quien
 // de verdad crea las filas pendientes).
-const VERIFICABLES: Postulacion['estado_pipeline'][] = ['evaluaciones', 'entrevista', 'contratado', 'descartado']
+const VERIFICABLES: Postulacion['estado_pipeline'][] = ['entrevista', 'evaluaciones', 'contratado', 'descartado']
 
 const ETIQUETA_TIPO: Record<TipoVerificacion, string> = {
   antecedentes_penales: 'Antecedentes penales',
@@ -27,11 +28,11 @@ const ETIQUETA_TIPO: Record<TipoVerificacion, string> = {
 // PDF o la captura que descargue.
 const ENLACE_CONSULTA: Record<TipoVerificacion, { url: string; etiqueta: string }> = {
   antecedentes_penales: {
-    url: 'https://www.ministeriodelinterior.gob.ec/certificado-de-antecedentes-penales/',
+    url: URL_ANTECEDENTES_PENALES,
     etiqueta: 'Abrir consulta de antecedentes',
   },
   titulo_academico: {
-    url: 'https://www.senescyt.gob.ec/consulta-titulos-web/faces/vista/consulta/consulta.xhtml',
+    url: URL_CONSULTA_DE_TITULOS,
     etiqueta: 'Abrir consulta de títulos (SENESCYT)',
   },
 }
@@ -185,7 +186,7 @@ export function VerificacionesView() {
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Verificaciones</h1>
         <p className="text-sm text-slate-500">
-          Antecedentes penales y títulos académicos de candidatos en evaluación. La consulta se hace en el portal
+          Antecedentes penales y títulos académicos de candidatos desde la etapa de entrevista. La consulta se hace en el portal
           oficial; acá se sube el resultado y se confirma.
         </p>
       </div>
@@ -198,7 +199,7 @@ export function VerificacionesView() {
         <EmptyState
           icon={ShieldCheck}
           title="Sin verificaciones pendientes"
-          description="Aparecen solas cuando un candidato entra a la etapa de evaluaciones."
+          description="Aparecen solas cuando un candidato pasa a la etapa de entrevista."
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

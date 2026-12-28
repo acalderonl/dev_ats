@@ -8,6 +8,7 @@ import { VacantesView } from '@/views/VacantesView'
 import { ConvocatoriasView } from '@/views/ConvocatoriasView'
 import { PipelineView } from '@/views/PipelineView'
 import { ContactosView } from '@/views/ContactosView'
+import { EntrevistasView } from '@/views/EntrevistasView'
 import { EvaluacionesView } from '@/views/EvaluacionesView'
 import { VerificacionesView } from '@/views/VerificacionesView'
 import { UsuariosView } from '@/views/UsuariosView'
@@ -39,6 +40,7 @@ export default function App() {
         <Route path="/convocatorias" element={<ConvocatoriasView />} />
         <Route path="/pipeline" element={<PipelineView />} />
         <Route path="/contactos" element={<ContactosView />} />
+        <Route path="/entrevistas" element={<EntrevistasView />} />
         <Route path="/evaluaciones" element={<EvaluacionesView />} />
         <Route path="/verificaciones" element={<VerificacionesView />} />
         <Route path="/usuarios" element={<UsuariosView />} />

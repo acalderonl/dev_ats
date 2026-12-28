@@ -113,9 +113,14 @@ export async function apiGetBlob(pathAbsoluto: string): Promise<Blob> {
   return response.blob()
 }
 
-export async function apiUpload<T>(path: string, file: File): Promise<T> {
+export async function apiUpload<T>(
+  path: string,
+  file: File | null,
+  datos: Record<string, string> = {}
+): Promise<T> {
   const formData = new FormData()
-  formData.append('file', file)
+  if (file) formData.append('file', file)
+  for (const [campo, valor] of Object.entries(datos)) formData.append(campo, valor)
   const response = await fetch(buildUrl(path), { method: 'POST', headers: { ...authHeaders() }, body: formData })
   return handleResponse<T>(response)
 }

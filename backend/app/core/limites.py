@@ -30,6 +30,9 @@ LIMITES = {
     "consulta": (60, 60),
     # Subir una foto o un CV escribe en disco sin que nadie haya iniciado sesión.
     "subir_archivo": (10, 60 * 10),
+    # Con cuenta propia: equivocarse de archivo varias veces es normal aquí, y no debe
+    # dejar a la persona sin poder subir su foto o su CV.
+    "validar_titulo": (15, 60 * 10),
 }
 
 _accesos: dict[str, deque[float]] = defaultdict(deque)

@@ -281,6 +281,8 @@ export interface VacantePublica {
   cargo_mision: string | null
   cargo_actividades: Actividad[]
   niveles_educacion: NivelDelCargo[]
+  /** El documento de educación que se exige es el certificado oficial de títulos. */
+  exige_titulo_senescyt: boolean
   titulos: ItemDeEducacion[]
   areas_academicas: ItemDeEducacion[]
   experiencia_requerida: ExperienciaRequerida | null
@@ -446,10 +448,46 @@ export type EstadoPipeline =
   | 'postulacion_revisada'
   | 'en_revision'
   | 'preseleccionado'
-  | 'evaluaciones'
   | 'entrevista'
+  | 'evaluaciones'
   | 'contratado'
   | 'descartado'
+
+/** Un título, tal como sale en el certificado oficial. */
+export interface TituloRegistrado {
+  titulo: string
+  institucion: string | null
+  numero_registro: string
+  fecha_registro: string | null
+  nivel: string | null
+}
+
+export interface ValidacionDeTitulo {
+  valido: boolean
+  motivo: string | null
+  mensaje: string
+  url: string | null
+  titulos: TituloRegistrado[]
+}
+
+/** Lo que se manda para agendar: `fecha_hora` en ISO con zona horaria. */
+export interface AgendaDeEntrevista {
+  fecha_hora: string
+  entrevistador_id: string
+}
+
+export interface Entrevista extends AgendaDeEntrevista {
+  id: string
+  entrevistador_nombre: string
+}
+
+export interface EntrevistaEnAgenda extends Entrevista {
+  postulacion_id: string
+  candidato: string
+  vacante_titulo: string
+}
+
+export type Entrevistador = Pick<Usuario, 'id' | 'nombres' | 'apellidos'>
 
 export interface Postulacion {
   id: string
@@ -462,6 +500,18 @@ export interface Postulacion {
   /** El documento que respalda el nivel de educación exigido por el cargo, si
    *  alguno de sus niveles lo exige. */
   documento_nivel_educacion_url: string | null
+  /** Lo que decía el certificado oficial, si la vacante lo exigía y pasó la validación. */
+  titulo_senescyt: { nombre: string; emitido_en: string | null; titulos: TituloRegistrado[] } | null
+  /** El paso 4 del formulario (videorespuesta): solo lo trae una postulación a una
+   *  vacante interna, y aun así cada pregunta se puede haber omitido. */
+  video_respuestas: VideoRespuestaItem[]
+  /** Si la persona llegó por el portal interno. No basta con mirar la vacante: una
+   *  "mixta" recibe también a gente de fuera. */
+  es_interna: boolean
+  /** El certificado de antecedentes penales. `null` si nadie lo ha registrado. */
+  antecedentes: { documento_url: string | null; observacion: string | null; con_observacion: boolean } | null
+  /** Día, hora y entrevistador. `null` si nunca se agendó. */
+  entrevista: Entrevista | null
   autorizado_por: string | null
   fecha_autorizacion: string | null
   estado_pipeline: EstadoPipeline

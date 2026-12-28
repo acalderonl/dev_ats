@@ -7,6 +7,7 @@ import type {
   IdiomaItem,
   Postulante,
   RedSocial,
+  ValidacionDeTitulo,
   VacanteListaPublica,
   VacantePublica,
   VideoRespuestaItem,
@@ -59,6 +60,7 @@ export interface PostularPayload {
 
   respuestas_filtro?: Record<string, string>
   origen?: 'LinkedIn' | 'WhatsApp' | 'Directo'
+  canal?: 'interno'
   /** 'cv' si la ficha salió de la lectura automática, 'manual' si la escribió la persona. */
   origen_datos?: 'manual' | 'cv'
   acepta_privacidad: boolean
@@ -80,6 +82,9 @@ export const publicService = {
   subirFoto: (file: File) => apiUpload<{ url: string }>('/public/foto', file),
   /** El certificado o respaldo de una formación complementaria. */
   subirAdjunto: (file: File) => apiUpload<{ url: string }>('/public/adjunto', file),
+  /** Si es el certificado oficial de título y es de esa persona. Solo lo guarda si lo es. */
+  validarTitulo: (file: File, cedula: string) =>
+    apiUpload<ValidacionDeTitulo>('/public/validar-titulo', file, { cedula }),
   /** Una videorespuesta del paso 4. */
   subirVideoRespuesta: (file: File) => apiUpload<{ url: string }>('/public/video-respuesta', file),
   postular: (slug: string, payload: PostularPayload) =>

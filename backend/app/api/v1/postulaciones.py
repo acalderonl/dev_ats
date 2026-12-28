@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -9,15 +9,27 @@ from app.core.database import get_db
 from app.core.security import get_current_user, require_roles
 from app.models.cargo import Cargo
 from app.models.convocatoria import Convocatoria
+from app.models.entrevista import Entrevista
 from app.models.pregunta_filtro import CargoPreguntaFiltro
 from app.models.postulacion import Postulacion
 from app.models.postulante import Postulante
 from app.models.usuario import Usuario
 from app.models.vacante import Vacante
 from app.schemas.analisis_ia import AnalisisIAOut, PreguntaSobreCandidato, RespuestaSobreCandidato
+from app.schemas.entrevista import EntrevistaAgendar
 from app.schemas.postulacion import PipelineStatusUpdate, PostulacionDetalleOut, PostulacionOut
-from app.services import analisis_ia_service, eliminacion_service, verificacion_service
-from app.services.pipeline_service import validate_transition, verificar_cupo_de_plazas
+from app.services import (
+    almacenamiento_service,
+    analisis_ia_service,
+    eliminacion_service,
+    entrevista_service,
+    verificacion_service,
+)
+from app.services.pipeline_service import (
+    validate_transition,
+    verificar_antecedentes_subidos,
+    verificar_cupo_de_plazas,
+)
 from app.tasks import scoring_tasks
 
 router = APIRouter()
@@ -46,6 +58,8 @@ def listar_postulaciones(
     query = select(Postulacion).options(
         selectinload(Postulacion.postulante),
         selectinload(Postulacion.convocatoria).selectinload(Convocatoria.vacante),
+        selectinload(Postulacion.verificaciones),
+        selectinload(Postulacion.entrevista).selectinload(Entrevista.entrevistador),
     )
     # Se filtra por vacante, no por ronda: el pipeline mira el puesto entero.
     if vacante_id is not None:
@@ -63,6 +77,8 @@ def _get_postulacion_or_404(db: Session, postulacion_id: UUID) -> Postulacion:
         .options(
             selectinload(Postulacion.postulante),
             selectinload(Postulacion.convocatoria).selectinload(Convocatoria.vacante),
+            selectinload(Postulacion.verificaciones),
+            selectinload(Postulacion.entrevista).selectinload(Entrevista.entrevistador),
         )
         .where(Postulacion.id == postulacion_id)
     )
@@ -76,6 +92,8 @@ def _opciones_de_detalle() -> list:
     su lectura del perfil (`/analisis-ia`): el perfil completo del postulante y el
     cargo con sus preguntas filtro."""
     return [
+        selectinload(Postulacion.verificaciones),
+        selectinload(Postulacion.entrevista).selectinload(Entrevista.entrevistador),
         selectinload(Postulacion.postulante).selectinload(Postulante.educacion),
         selectinload(Postulacion.postulante).selectinload(Postulante.idiomas),
         selectinload(Postulacion.postulante).selectinload(Postulante.experiencia),
@@ -232,6 +250,43 @@ def deshacer_descarte_manual(
     return PostulacionOut.from_orm_enriquecido(postulacion)
 
 
+@router.post("/{postulacion_id}/antecedentes", response_model=PostulacionOut)
+async def registrar_antecedentes(
+    postulacion_id: UUID,
+    file: UploadFile | None = File(None),
+    observacion: str = Form(""),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> PostulacionOut:
+    """El certificado de antecedentes penales y su observación, desde el panel del
+    candidato. Con observación, la tarjeta queda marcada en el tablero. El archivo solo es
+    obligatorio la primera vez: después se puede corregir la observación sin resubirlo."""
+    postulacion = _get_postulacion_or_404(db, postulacion_id)
+
+    # El navegador manda los saltos de línea como dos caracteres; sin esto, un texto que
+    # la pantalla cuenta como 150 llegaría aquí con más.
+    texto = observacion.replace("\r\n", "\n").strip()
+    if len(texto) > verificacion_service.MAXIMO_OBSERVACION:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"La observación admite {verificacion_service.MAXIMO_OBSERVACION} caracteres como máximo.",
+        )
+    if file is None:
+        actual = verificacion_service.verificacion_de_antecedentes(db, postulacion_id)
+        if actual is None or actual.documento_url is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Sube el certificado de antecedentes penales."
+            )
+
+    url = await almacenamiento_service.guardar_documento_de_verificacion(file) if file else None
+    reemplazado = verificacion_service.registrar_antecedentes(
+        db, postulacion_id, documento_url=url, observacion=texto or None, usuario_id=current_user.id
+    )
+    almacenamiento_service.borrar_archivo_de_candidato(reemplazado)
+    db.refresh(postulacion)
+    return PostulacionOut.from_orm_enriquecido(postulacion)
+
+
 @router.delete("/{postulacion_id}", status_code=status.HTTP_204_NO_CONTENT)
 def borrar_postulacion(
     postulacion_id: UUID,
@@ -251,13 +306,36 @@ def actualizar_estado_pipeline(
     postulacion_id: UUID,
     payload: PipelineStatusUpdate,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+    current_user: Usuario = Depends(require_roles("super_admin", "reclutador")),
 ) -> PostulacionOut:
     postulacion = _get_postulacion_or_404(db, postulacion_id)
     validate_transition(postulacion.estado_pipeline, payload.estado_pipeline)
+    verificar_antecedentes_subidos(db, postulacion, payload.estado_pipeline)
     verificar_cupo_de_plazas(db, postulacion, payload.estado_pipeline)
+    entrevista_service.agendar_al_mover(
+        db, postulacion, payload.estado_pipeline, payload.entrevista, usuario_id=current_user.id
+    )
     postulacion.estado_pipeline = payload.estado_pipeline
     db.commit()
     db.refresh(postulacion)
     verificacion_service.crear_pendientes_si_corresponde(db, postulacion)
+    return PostulacionOut.from_orm_enriquecido(postulacion)
+
+
+@router.put("/{postulacion_id}/entrevista", response_model=PostulacionOut)
+def reagendar_entrevista(
+    postulacion_id: UUID,
+    payload: EntrevistaAgendar,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> PostulacionOut:
+    """Cambia el día, la hora o el entrevistador de quien ya está en "entrevista"."""
+    postulacion = _get_postulacion_or_404(db, postulacion_id)
+    if postulacion.estado_pipeline != entrevista_service.ETAPA:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="El candidato no está en la etapa de Entrevista."
+        )
+    entrevista_service.agendar(db, postulacion, payload, usuario_id=current_user.id)
+    db.commit()
+    db.refresh(postulacion)
     return PostulacionOut.from_orm_enriquecido(postulacion)

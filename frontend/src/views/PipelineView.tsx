@@ -3,9 +3,10 @@ import { DragDropContext, Droppable, type DropResult } from '@hello-pangea/dnd'
 import { Loader2, Search, ShieldCheck, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useDataStore } from '@/store/dataStore'
-import { esRetroceso, PIPELINE_STAGES } from '@/lib/pipelineStages'
+import { esRetroceso, pideAgendarEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
 import { KanbanCard } from '@/components/kanban/KanbanCard'
 import { DetalleCandidatoPanel } from '@/components/kanban/DetalleCandidatoPanel'
+import { AgendarEntrevistaModal } from '@/components/kanban/AgendarEntrevistaModal'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ApiError } from '@/lib/apiClient'
 import type { EstadoPipeline } from '@/types'
@@ -23,7 +24,7 @@ function normalizar(texto: string): string {
 }
 
 export function PipelineView() {
-  const { postulaciones, vacantes, fetchPostulaciones, fetchVacantes, movePostulacionStage } = useDataStore()
+  const { postulaciones, vacantes, fetchPostulaciones, fetchVacantes, movePostulacionStage, abrirAgenda } = useDataStore()
   const [loading, setLoading] = useState(true)
   const [vacanteFilter, setVacanteFilter] = useState<string>('todas')
   // Busca por nombre en todas las columnas a la vez: si la persona terminó en una
@@ -72,6 +73,8 @@ export function PipelineView() {
     if (!destination || destination.droppableId === source.droppableId) return
     const estadoActual = source.droppableId as EstadoPipeline
     const nuevoEstado = destination.droppableId as EstadoPipeline
+    const postulacion = postulaciones.find((p) => p.id === draggableId)
+    if (postulacion && pideAgendarEntrevista(postulacion, nuevoEstado)) return abrirAgenda(postulacion)
     const etiqueta = PIPELINE_STAGES.find((s) => s.key === nuevoEstado)?.label ?? nuevoEstado
     const pregunta = esRetroceso(estadoActual, nuevoEstado)
       ? `Esto es un retroceso: ¿mover esta postulación de vuelta a "${etiqueta}"?`
@@ -93,8 +96,8 @@ export function PipelineView() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full flex-col gap-6">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Pipeline de Reclutamiento</h1>
           <p className="text-sm text-slate-500">
@@ -149,89 +152,100 @@ export function PipelineView() {
         />
       ) : (
         <DragDropContext onDragEnd={onDragEnd}>
-          <div className="flex gap-4 overflow-x-auto pb-4">
-            {PIPELINE_STAGES.map((stage) => {
-              const todos = filtered.filter((p) => p.estado_pipeline === stage.key)
-              const esRecibida = stage.key === 'postulacion_revisada'
-              // Dentro de "Postulación Recibida": los sugeridos ordenados de mayor a
-              // menor puntaje primero, y los que no son (automático sin rescatar, o
-              // descartados a mano) aparte, detrás del botón — ver criterio 4 del
-              // requerimiento. Un rescatado ya cuenta como sugerido (se le dio la
-              // oportunidad), aunque el puntaje que lo descartó siga sin cambiar.
-              const noEsSugerido = (p: (typeof todos)[number]) =>
-                (p.descartado_automatico && !p.rescatado) || p.descartado_manual
-              const sugeridos = esRecibida
-                ? [...todos].filter((p) => !noEsSugerido(p)).sort((a, b) => (b.match_score ?? -1) - (a.match_score ?? -1))
-                : todos
-              const todosLosDescartados = esRecibida ? todos.filter(noEsSugerido) : []
-              const descartados =
-                filtroDescartados === 'manuales'
-                  ? todosLosDescartados.filter((p) => p.descartado_manual)
-                  : filtroDescartados === 'automaticos'
-                    ? todosLosDescartados.filter((p) => p.descartado_automatico && !p.rescatado)
-                    : todosLosDescartados
-              const items = esRecibida ? (verDescartados ? descartados : sugeridos) : todos
-              return (
-                <Droppable key={stage.key} droppableId={stage.key}>
-                  {(provided, snapshot) => (
-                    <div
-                      ref={provided.innerRef}
-                      {...provided.droppableProps}
-                      className={`w-72 shrink-0 rounded-lg border p-2 ${
-                        esRecibida && verDescartados ? 'border-red-200 bg-red-50/60' : 'border-slate-200 bg-slate-100/70'
-                      } ${snapshot.isDraggingOver ? 'bg-brand-50' : ''}`}
-                    >
-                      <div className="mb-2 flex items-center justify-between px-1">
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="text-xs font-semibold uppercase text-slate-600">{stage.label}</h3>
-                          {esRecibida && (
-                            <button
-                              type="button"
-                              onClick={() => setVerDescartados((v) => !v)}
-                              title="CV descartados"
-                              className={`rounded px-1 py-0.5 text-[10px] font-medium normal-case transition-colors ${
-                                verDescartados
-                                  ? 'text-red-600 hover:bg-red-100'
-                                  : 'text-slate-400 hover:bg-slate-200 hover:text-slate-600'
-                              }`}
+          {/* Un solo contenedor con scroll para los dos ejes: la librería de arrastre no
+              admite scroll por columna dentro de otro scroll horizontal. */}
+          <div className="min-h-64 flex-1 overflow-auto">
+            <div className="flex min-h-full w-max gap-4">
+              {PIPELINE_STAGES.map((stage) => {
+                const todos = filtered.filter((p) => p.estado_pipeline === stage.key)
+                const esRecibida = stage.key === 'postulacion_revisada'
+                // Dentro de "Postulación Recibida": los sugeridos ordenados de mayor a
+                // menor puntaje primero, y los que no son (automático sin rescatar, o
+                // descartados a mano) aparte, detrás del botón — ver criterio 4 del
+                // requerimiento. Un rescatado ya cuenta como sugerido (se le dio la
+                // oportunidad), aunque el puntaje que lo descartó siga sin cambiar.
+                const noEsSugerido = (p: (typeof todos)[number]) =>
+                  (p.descartado_automatico && !p.rescatado) || p.descartado_manual
+                const sugeridos = esRecibida
+                  ? [...todos].filter((p) => !noEsSugerido(p)).sort((a, b) => (b.match_score ?? -1) - (a.match_score ?? -1))
+                  : todos
+                const todosLosDescartados = esRecibida ? todos.filter(noEsSugerido) : []
+                const descartados =
+                  filtroDescartados === 'manuales'
+                    ? todosLosDescartados.filter((p) => p.descartado_manual)
+                    : filtroDescartados === 'automaticos'
+                      ? todosLosDescartados.filter((p) => p.descartado_automatico && !p.rescatado)
+                      : todosLosDescartados
+                const items = esRecibida ? (verDescartados ? descartados : sugeridos) : todos
+                return (
+                  <Droppable key={stage.key} droppableId={stage.key}>
+                    {(provided, snapshot) => (
+                      <div
+                        ref={provided.innerRef}
+                        {...provided.droppableProps}
+                        className={`w-72 shrink-0 rounded-lg border p-2 ${
+                          esRecibida && verDescartados ? 'border-red-200 bg-red-50/60' : 'border-slate-200 bg-slate-100/70'
+                        } ${snapshot.isDraggingOver ? 'bg-brand-50' : ''}`}
+                      >
+                        <div
+                          className={`sticky top-0 z-20 -mx-2 -mt-2 mb-1 rounded-t-lg px-2 pb-1 pt-2 ${
+                            snapshot.isDraggingOver ? 'bg-brand-50' : esRecibida && verDescartados ? 'bg-red-50' : 'bg-slate-100'
+                          }`}
+                        >
+                          <div className="mb-1 flex items-center justify-between px-1">
+                            <div className="flex items-center gap-1.5">
+                              <h3 className="text-xs font-semibold uppercase text-slate-600">{stage.label}</h3>
+                              {esRecibida && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVerDescartados((v) => !v)}
+                                  title="CV descartados"
+                                  className={`rounded px-1 py-0.5 text-[10px] font-medium normal-case transition-colors ${
+                                    verDescartados
+                                      ? 'text-red-600 hover:bg-red-100'
+                                      : 'text-slate-400 hover:bg-slate-200 hover:text-slate-600'
+                                  }`}
+                                >
+                                  {verDescartados ? 'Ver sugeridos' : 'Ver descartados'}
+                                </button>
+                              )}
+                            </div>
+                            <span className="rounded-full bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                              {stage.key === 'contratado' && vacanteElegida?.plazas
+                                ? `${contratados}/${vacanteElegida.plazas} plazas`
+                                : items.length}
+                            </span>
+                          </div>
+                          {esRecibida && verDescartados && (
+                            <select
+                              value={filtroDescartados}
+                              onChange={(e) => setFiltroDescartados(e.target.value as typeof filtroDescartados)}
+                              className="mb-1 w-full rounded border border-red-200 bg-white px-1.5 py-1 text-[10px] text-red-700"
                             >
-                              {verDescartados ? 'Ver sugeridos' : 'Ver descartados'}
-                            </button>
+                              <option value="todos">Todos los descartados</option>
+                              <option value="manuales">Solo descartados a mano</option>
+                              <option value="automaticos">Solo descartados por puntaje</option>
+                            </select>
                           )}
                         </div>
-                        <span className="rounded-full bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
-                          {stage.key === 'contratado' && vacanteElegida?.plazas
-                            ? `${contratados}/${vacanteElegida.plazas} plazas`
-                            : items.length}
-                        </span>
+                        <div className="min-h-[60px]">
+                          {items.map((p, index) => (
+                            <KanbanCard key={p.id} postulacion={p} index={index} />
+                          ))}
+                          {provided.placeholder}
+                        </div>
                       </div>
-                      {esRecibida && verDescartados && (
-                        <select
-                          value={filtroDescartados}
-                          onChange={(e) => setFiltroDescartados(e.target.value as typeof filtroDescartados)}
-                          className="mb-2 w-full rounded border border-red-200 bg-white px-1.5 py-1 text-[10px] text-red-700"
-                        >
-                          <option value="todos">Todos los descartados</option>
-                          <option value="manuales">Solo descartados a mano</option>
-                          <option value="automaticos">Solo descartados por puntaje</option>
-                        </select>
-                      )}
-                      <div className="min-h-[60px]">
-                        {items.map((p, index) => (
-                          <KanbanCard key={p.id} postulacion={p} index={index} />
-                        ))}
-                        {provided.placeholder}
-                      </div>
-                    </div>
-                  )}
-                </Droppable>
-              )
-            })}
+                    )}
+                  </Droppable>
+                )
+              })}
+            </div>
           </div>
         </DragDropContext>
       )}
 
       <DetalleCandidatoPanel />
+      <AgendarEntrevistaModal />
     </div>
   )
 }

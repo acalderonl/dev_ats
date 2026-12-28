@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -28,8 +28,15 @@ from app.schemas.cargo import (
 )
 from app.schemas.postulante import ArchivoSubido, CvParseadoOut, PostularRequest, PostulanteOut
 from app.schemas.cv_extraido import CvExtraidoOut
+from app.schemas.titulo import CertificadoDeTitulo, ValidacionDeTituloOut
 from app.schemas.vacante import VacanteListaPublicaOut, VacantePublicaOut
-from app.services import almacenamiento_service, configuracion_service, extraccion_cv_service, scoring_service
+from app.services import (
+    almacenamiento_service,
+    configuracion_service,
+    extraccion_cv_service,
+    scoring_service,
+    titulo_senescyt_service,
+)
 from app.services.cv_parser_service import parse_cv_upload
 from app.tasks import scoring_tasks
 
@@ -191,6 +198,24 @@ def _get_convocatoria_activa_or_410(db: Session, slug: str) -> Convocatoria:
     return convocatoria
 
 
+def _es_canal_interno(vacante: Vacante, canal: str | None) -> bool:
+    """Si quien mira o postula llegó por el portal interno.
+
+    Una vacante "mixta" (pública + interna) comparte el mismo slug entre los dos
+    públicos: lo único que los distingue es el `canal=interno` que agrega el portal
+    interno a su propio enlace. Una puramente interna no tiene esa ambigüedad:
+    cualquiera con su enlace ya pasó por el portal interno para conseguirlo."""
+    return vacante.visible_interna and (canal == "interno" or not vacante.visible_publica)
+
+
+def _exige_titulo_senescyt(cargo: Cargo) -> bool:
+    """Si el documento de educación que pide el cargo tiene que ser el certificado oficial."""
+    return any(
+        n.requiere_documento and titulo_senescyt_service.nivel_tiene_registro(n.nivel.nombre)
+        for n in cargo.niveles_educacion
+    )
+
+
 @router.get(
     "/vacantes/{slug}",
     response_model=VacantePublicaOut,
@@ -199,14 +224,6 @@ def _get_convocatoria_activa_or_410(db: Session, slug: str) -> Convocatoria:
 def obtener_vacante_publica(slug: str, canal: str | None = None, db: Session = Depends(get_db)) -> VacantePublicaOut:
     convocatoria = _get_convocatoria_activa_or_410(db, slug)
     vacante = convocatoria.vacante
-    # Una vacante "mixta" (pública + interna) comparte el mismo slug entre los dos
-    # públicos: lo único que distingue por cuál entró quien mira esta página es el
-    # `?canal=interno` que agrega el portal interno a su propio enlace. Sin eso, o
-    # si la vacante además es pública, lo exclusivo de interno (aquí, las preguntas
-    # de video) no se entrega — ni siquiera en la respuesta, no solo se oculta en
-    # pantalla. Una vacante puramente interna no tiene esa ambigüedad: cualquiera
-    # con su enlace ya pasó por el portal interno para conseguirlo.
-    es_canal_interno = canal == "interno" or not vacante.visible_publica
     preguntas = db.scalars(
         select(PreguntaFiltro)
         .join(CargoPreguntaFiltro, CargoPreguntaFiltro.pregunta_filtro_id == PreguntaFiltro.id)
@@ -223,7 +240,9 @@ def obtener_vacante_publica(slug: str, canal: str | None = None, db: Session = D
         cargo_nombre=vacante.cargo.nombre,
         departamento=vacante.cargo.departamento.nombre,
         visible_interna=vacante.visible_interna,
-        preguntas_video=vacante.preguntas_video if vacante.visible_interna and es_canal_interno else [],
+        # Lo exclusivo de interno no se entrega por el canal público: ni siquiera viaja
+        # en la respuesta, no solo se oculta en pantalla.
+        preguntas_video=vacante.preguntas_video if _es_canal_interno(vacante, canal) else [],
         **_campos_segun_visibilidad(vacante),
         preguntas_filtro=[PreguntaFiltroOut.model_validate(p) for p in preguntas],
         cargo_mision=vacante.cargo.mision,
@@ -237,6 +256,7 @@ def obtener_vacante_publica(slug: str, canal: str | None = None, db: Session = D
             )
             for n in vacante.cargo.niveles_educacion
         ],
+        exige_titulo_senescyt=_exige_titulo_senescyt(vacante.cargo),
         titulos=[ItemDeEducacionOut(id=t.titulo_id, nombre=t.titulo.nombre) for t in vacante.cargo.titulos],
         areas_academicas=[
             ItemDeEducacionOut(id=a.area_id, nombre=a.area.nombre) for a in vacante.cargo.areas_academicas
@@ -324,6 +344,32 @@ async def subir_adjunto(file: UploadFile = File(...)) -> ArchivoSubido:
 
 
 @router.post(
+    "/validar-titulo",
+    response_model=ValidacionDeTituloOut,
+    dependencies=[Depends(limitar("validar_titulo"))],
+)
+def validar_titulo(file: UploadFile = File(...), cedula: str = Form(...)) -> ValidacionDeTituloOut:
+    """Dice si el archivo es el certificado de título del portal oficial y es de quien
+    postula. Solo se guarda si lo es.
+
+    La cédula va en el cuerpo y no en la URL: es un dato personal y las URL acaban en
+    los registros del servidor. Sin `async` a propósito: leer el PDF ocupa la CPU cerca
+    de un segundo, y así corre en otro hilo sin frenar al resto.
+    """
+    contenido = file.file.read(titulo_senescyt_service.MAXIMO_BYTES + 1)
+    try:
+        certificado = titulo_senescyt_service.validar(contenido, cedula=cedula)
+    except titulo_senescyt_service.TituloNoValido as error:
+        return ValidacionDeTituloOut(valido=False, motivo=error.motivo, mensaje=str(error))
+    return ValidacionDeTituloOut(
+        valido=True,
+        mensaje="Es el certificado oficial y coincide con tu número de identificación.",
+        url=almacenamiento_service.guardar_pdf_de_candidato(contenido),
+        titulos=certificado.titulos,
+    )
+
+
+@router.post(
     "/video-respuesta",
     response_model=ArchivoSubido,
     dependencies=[Depends(limitar("subir_archivo"))],
@@ -395,6 +441,19 @@ def _crear_postulante(payload: PostularRequest) -> Postulante:
     return postulante
 
 
+def _certificado_validado(url: str, cedula: str) -> CertificadoDeTitulo:
+    """Vuelve a validar el archivo guardado. Lo que mandó el navegador no sirve de prueba:
+    la URL puede ser de cualquier archivo y la cédula pudo cambiar después de subirlo."""
+    try:
+        contenido = almacenamiento_service.leer_archivo_de_candidato(url.rsplit("/", 1)[-1])
+        return titulo_senescyt_service.validar(contenido, cedula=cedula)
+    except titulo_senescyt_service.TituloNoValido as error:
+        detalle = f"Certificado de título: {error}"
+    except HTTPException:
+        detalle = "No encontramos tu certificado de título. Vuelve a subirlo."
+    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detalle)
+
+
 @router.post(
     "/vacantes/{slug}/postular",
     response_model=PostulanteOut,
@@ -410,6 +469,12 @@ def postular(slug: str, payload: PostularRequest, db: Session = Depends(get_db))
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Esta vacante exige subir el documento que respalda tu nivel de educación",
         )
+
+    certificado = (
+        _certificado_validado(payload.documento_nivel_educacion_url, payload.cedula)
+        if _exige_titulo_senescyt(convocatoria.vacante.cargo)
+        else None
+    )
 
     postulante = db.scalar(select(Postulante).where(Postulante.cedula == payload.cedula))
     if postulante is None:
@@ -439,10 +504,12 @@ def postular(slug: str, payload: PostularRequest, db: Session = Depends(get_db))
         respuestas_filtro=payload.respuestas_filtro,
         video_respuestas=[v.model_dump() for v in payload.video_respuestas],
         documento_nivel_educacion_url=payload.documento_nivel_educacion_url,
+        titulo_senescyt=certificado.model_dump() if certificado else None,
         # El paso de autorización manual quedó anulado (decisión del dueño,
         # 2026-12-11): toda postulación entra directo al pipeline, ya revisada.
         estado_pipeline="postulacion_revisada",
         origen=payload.origen,
+        es_interna=_es_canal_interno(convocatoria.vacante, payload.canal),
     )
     # Educación, experiencia, preguntas filtro y eliminatorias no necesitan IA: se
     # calculan ya mismo, para que el reclutador no vea la postulación "en blanco".

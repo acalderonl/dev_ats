@@ -31,6 +31,7 @@ import type {
   FormacionComplementariaItem,
   IdiomaItem,
   RedSocial,
+  TituloRegistrado,
   VacantePublica,
   VideoRespuestaItem,
 } from '@/types'
@@ -66,6 +67,7 @@ import {
 } from './campos'
 import { GrabadorDeVideo } from './GrabadorDeVideo'
 import { PoliticaPrivacidadModal } from './PoliticaPrivacidadModal'
+import { ValidadorDeTitulo } from './ValidadorDeTitulo'
 
 type Paso = 'cv' | 'personales' | 'adicional' | 'video' | 'listo'
 
@@ -304,6 +306,11 @@ export function PostularView() {
   const requiereDocumentoEducacion = vacante?.niveles_educacion.some((n) => n.requiere_documento) ?? false
   const [subiendoDocumentoEducacion, setSubiendoDocumentoEducacion] = useState(false)
 
+  // Con qué cédula se validó el certificado: si después la persona la cambia en el paso
+  // anterior, ese visto bueno ya no vale y tiene que volver a subirlo.
+  const [tituloValidado, setTituloValidado] = useState<{ cedula: string; titulos: TituloRegistrado[] } | null>(null)
+  const titulosVigentes = tituloValidado?.cedula === ficha.cedula.trim() ? tituloValidado.titulos : null
+
   async function subirDocumentoEducacion(archivo: File) {
     setSubiendoDocumentoEducacion(true)
     try {
@@ -464,6 +471,11 @@ export function PostularView() {
       setPaso('adicional')
       return
     }
+    if (vacante?.exige_titulo_senescyt && !titulosVigentes) {
+      toast.error('Vuelve a subir tu certificado de título: cambiaste tu número de documento.')
+      setPaso('adicional')
+      return
+    }
     setEnviando(true)
     try {
       await publicService.postular(slug, {
@@ -496,6 +508,7 @@ export function PostularView() {
         video_respuestas: tieneVideo ? videoRespuestas : [],
         respuestas_filtro: respuestas,
         origen: 'Directo',
+        canal,
         origen_datos: origenDatos,
         acepta_privacidad: true,
       })
@@ -848,7 +861,17 @@ export function PostularView() {
           {paso === 'adicional' && (
             <div className="space-y-8">
               <Seccion titulo="Educación" descripcion="Añade cada título por separado.">
-                {requiereDocumentoEducacion && (
+                {vacante.exige_titulo_senescyt && (
+                  <ValidadorDeTitulo
+                    cedula={ficha.cedula.trim()}
+                    titulosValidados={titulosVigentes}
+                    onCambio={(r) => {
+                      cambiar('documento_nivel_educacion_url', r?.url ?? null)
+                      setTituloValidado(r && { cedula: ficha.cedula.trim(), titulos: r.titulos })
+                    }}
+                  />
+                )}
+                {requiereDocumentoEducacion && !vacante.exige_titulo_senescyt && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
                     <p className="mb-2 text-sm font-medium text-amber-900">
                       Esta vacante exige subir el documento que respalda tu nivel de educación *

@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import {
   LayoutDashboard,
   Briefcase,
+  CalendarClock,
   KanbanSquare,
   Users,
   ClipboardCheck,
@@ -31,6 +32,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/convocatorias', label: 'Convocatorias', icon: RefreshCw, roles: ['super_admin', 'reclutador'] },
   { to: '/pipeline', label: 'Pipeline', icon: KanbanSquare, roles: ['super_admin', 'reclutador'] },
   { to: '/contactos', label: 'Contactos', icon: Users, roles: ['super_admin', 'reclutador'] },
+  { to: '/entrevistas', label: 'Entrevistas', icon: CalendarClock, roles: ['super_admin', 'reclutador', 'entrevistador'] },
   { to: '/evaluaciones', label: 'Evaluaciones', icon: ClipboardCheck, roles: ['super_admin', 'reclutador', 'entrevistador'] },
   { to: '/verificaciones', label: 'Verificaciones', icon: FileSearch, roles: ['super_admin', 'reclutador'] },
   { to: '/usuarios', label: 'Usuarios y Roles', icon: ShieldCheck, roles: ['super_admin'] },

@@ -24,6 +24,7 @@ from app.models.postulante_perfil import (
 )
 from app.models.postulacion import Postulacion
 from app.models.evaluacion import Evaluacion
+from app.models.entrevista import Entrevista
 from app.models.verificacion import VerificacionPostulante
 from app.models.importacion import ImportacionArchivo, ImportacionMasiva
 
@@ -61,6 +62,7 @@ __all__ = [
     "PostulanteFormacionComplementaria",
     "Postulacion",
     "Evaluacion",
+    "Entrevista",
     "VerificacionPostulante",
     "ImportacionMasiva",
     "ImportacionArchivo",

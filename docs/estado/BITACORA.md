@@ -8,6 +8,26 @@ una funcionalidad que funcione.
 
 ---
 
+## 2026-12-27 — Antecedentes, entrevistas y certificado de título
+
+**Hecho**
+- Nadie pasa a Preseleccionado sin el certificado de antecedentes penales; la observación marca la
+  tarjeta.
+- Agenda de entrevistas (día, hora y entrevistador), y la entrevista pasa a ir antes que las
+  evaluaciones.
+- Validador del certificado de título al postular, y marca de postulante interno.
+
+**Verificado**
+- 409 pruebas en verde y las reglas nuevas comprobadas por la API y en la base.
+- La actualización desde `v1.0.0` y su vuelta atrás, sobre una copia desechable de la base local:
+  220 candidatos y 220 postulaciones sin diferencias.
+- Producción sirve la web de `v1.0.0`, idéntica byte a byte.
+
+**Sin verificar**
+- El validador de título con certificados reales en el servidor.
+
+---
+
 ## 2026-12-22 — Cómo se despliega de verdad, y propuesta de dos ambientes
 
 **Fase:** D.1
