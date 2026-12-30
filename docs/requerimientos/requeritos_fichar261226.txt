@@ -5,16 +5,18 @@ reclutador
 
 importante
 - los que aplican en interno no esta mostrando en video subido y la card que diga postulante interno - ok!
-- para subir los videos y el match con el qr del sennecyt Revisión
+- para subir los videos y el match con el qr del sennecyt Revisión - ok!
+- opción para cargar documentos de validación de antecedente se adjunta a los mismos al subir se pone rechazado u observación si hay una observación activar la escritura de 150 caracteres - ok!
+- regla: tu no puedes mover a alguien a preseleccionado si no se encuentra validado los antecedentes. solo administrador o reclutador puede mover de revisión a preseleccionado - queda marcado alguien con observación. - ok!
+
+		- hay que añadir una nueva pestaña en la información que me diga que pasa en cada estado con esa persona.
 
 
-- opción para cargar documentos de validación de antecedente se adjunta a los mismos al subir se pone rechazado u observación si hay una observación activar la escritura de 150 caracteres
-- regla: tu no puedes mover a alguien a preseleccionado si no se encuentra validado los antecedentes. solo administrador o reclutador puede mover de revisión a preseleccionado - queda marcado alguien con observación.
-- hay que añadir una nueva pestaña en la información que me diga que pasa en cada estado con esa persona.
 
 Preseleccion
 - se guarda el estado de lo que pasa en ese estado con letras campo observación
 - KPI que tenga su crud, entonces aquí va a guardar el estado y también la observación de ser necesario
+	
 - agendas la entrevista, hora, dia, la o las personas que la van a estrevistar. ( crear personal de la empresa) se añade con entrevistadores
 - los estados son dos - descartado o evaluaciones
 - entra la parte de evaluar por las prubas que hay, cargar la opción prueba psicométrica a nivel de usuario reclutador o admin, esto es obligatorio con el estado idóneo y no idóneo sin que el no idioneo no limite a poder mover a entrevista.

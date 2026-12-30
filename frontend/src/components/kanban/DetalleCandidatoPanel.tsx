@@ -19,13 +19,15 @@ import {
 import { toast } from 'sonner'
 import { useDataStore } from '@/store/dataStore'
 import { fechaYHora } from '@/lib/fechas'
-import { pideAgendarEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
+import { pideAgendarEntrevista, pideResultadoDeEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
 import { experienciaTotal, formacionMasAlta, ultimaExperiencia } from '@/lib/perfilCandidato'
 import { VisorDeCv } from '@/components/common/VisorDeCv'
 import { ReproductorDeVideo } from '@/components/common/ReproductorDeVideo'
 import { AvatarIniciales } from '@/components/common/AvatarIniciales'
 import { AnilloPorcentaje } from '@/components/common/AnilloPorcentaje'
+import { AnilloTest } from '@/components/common/AnilloTest'
 import { AntecedentesPenales } from '@/components/kanban/AntecedentesPenales'
+import { TestPsicometrico } from '@/components/kanban/TestPsicometrico'
 import { EnlaceCorreo } from '@/components/common/EnlaceCorreo'
 import { postulacionesService } from '@/services/postulacionesService'
 import { ApiError } from '@/lib/apiClient'
@@ -70,6 +72,7 @@ export function DetalleCandidatoPanel() {
     cerrarDetalleCandidato,
     movePostulacionStage,
     abrirAgenda,
+    abrirResultado,
     abrirDetalleCandidato,
     evaluacionesPorPostulacion,
     fetchEvaluaciones,
@@ -129,6 +132,7 @@ export function DetalleCandidatoPanel() {
   async function cambiarEtapa(nuevo: EstadoPipeline) {
     if (!p) return
     if (pideAgendarEntrevista(p, nuevo)) return abrirAgenda(p)
+    if (pideResultadoDeEntrevista(p, nuevo)) return abrirResultado(p, nuevo)
     try {
       await movePostulacionStage(p.id, nuevo)
       toast.success('Etapa actualizada')
@@ -367,6 +371,21 @@ export function DetalleCandidatoPanel() {
                 </div>
               )}
 
+              {p.resultado_entrevista && (
+                <p className="text-sm text-slate-600">
+                  Resultado de la entrevista:{' '}
+                  <span
+                    className={`font-medium ${p.resultado_entrevista.idoneo ? 'text-emerald-700' : 'text-red-700'}`}
+                  >
+                    {p.resultado_entrevista.idoneo ? 'Idóneo' : 'No idóneo'}
+                  </span>
+                  <span className="block text-xs text-slate-500">
+                    Registrado por {p.resultado_entrevista.registrado_por} el{' '}
+                    {new Date(p.resultado_entrevista.registrado_en).toLocaleDateString('es-EC')}
+                  </span>
+                </p>
+              )}
+
               <div className="flex gap-1 border-b border-slate-100">
                 {PESTANAS.map((t) => (
                   <button
@@ -410,12 +429,15 @@ export function DetalleCandidatoPanel() {
                       {p.postulante.edad !== null && <Dato icono={GraduationCap}>{p.postulante.edad} años</Dato>}
                       <Dato icono={Calendar}>Postuló el {new Date(p.creado_en).toLocaleDateString('es-EC')}</Dato>
                     </div>
-                    {p.match_score !== null && (
-                      <div className="flex shrink-0 flex-col items-center gap-1">
-                        <AnilloPorcentaje porcentaje={p.match_score} />
-                        <span className="text-[10px] font-medium uppercase text-slate-400">Match</span>
-                      </div>
-                    )}
+                    <div className="flex shrink-0 flex-col items-center gap-2">
+                      {p.match_score !== null && (
+                        <div className="flex flex-col items-center gap-0.5">
+                          <AnilloPorcentaje porcentaje={p.match_score} />
+                          <span className="text-[10px] font-medium uppercase text-slate-500">Match</span>
+                        </div>
+                      )}
+                      {p.test_psicometrico && <AnilloTest test={p.test_psicometrico} />}
+                    </div>
                   </div>
 
                   <div className="space-y-2 rounded-xl border border-slate-100 bg-slate-50 p-3">
@@ -520,6 +542,7 @@ export function DetalleCandidatoPanel() {
                       </button>
                     ))}
                     <AntecedentesPenales key={p.id} postulacion={p} />
+                    <TestPsicometrico key={`test-${p.id}`} postulacion={p} />
                     {p.acepto_privacidad_en && (
                       <p className="text-xs text-slate-400">
                         Consentimiento registrado el {new Date(p.acepto_privacidad_en).toLocaleDateString('es-EC')}

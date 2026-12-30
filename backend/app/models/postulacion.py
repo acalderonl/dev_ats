@@ -75,6 +75,10 @@ class Postulacion(Base):
     # con qué motor): se guarda para no pagar otra llamada a OpenRouter solo por abrir
     # el panel. Se pisa (no hay historial) cada vez que alguien pide regenerarlo.
     analisis_ia: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # El PDF del test, si resultó idóneo y su porcentaje (ver `TestPsicometricoOut`).
+    test_psicometrico: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Si la entrevista lo consideró idóneo, y quién lo registró (ver `ResultadoEntrevistaOut`).
+    resultado_entrevista: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     creado_en: Mapped[datetime] = mapped_column(server_default=func.now())
 
     convocatoria: Mapped["Convocatoria"] = relationship(back_populates="postulaciones")  # noqa: F821

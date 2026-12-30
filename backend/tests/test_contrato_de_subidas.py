@@ -40,6 +40,7 @@ RUTAS_DE_LOTE = {
 RUTAS_CON_DATOS = {
     ("POST", "/api/v1/public/validar-titulo"): ["file", "cedula"],
     ("POST", "/api/v1/postulaciones/{postulacion_id}/antecedentes"): ["file", "observacion"],
+    ("POST", "/api/v1/postulaciones/{postulacion_id}/test-psicometrico"): ["file", "idoneo", "porcentaje"],
 }
 
 

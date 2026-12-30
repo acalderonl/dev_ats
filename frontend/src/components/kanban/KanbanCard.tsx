@@ -5,9 +5,10 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/common/Badge'
 import { AvatarIniciales } from '@/components/common/AvatarIniciales'
 import { AnilloPorcentaje } from '@/components/common/AnilloPorcentaje'
+import { AnilloTest } from '@/components/common/AnilloTest'
 import { useDataStore } from '@/store/dataStore'
 import { fechaYHora } from '@/lib/fechas'
-import { esRetroceso, pideAgendarEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
+import { esRetroceso, pideAgendarEntrevista, pideResultadoDeEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
 import { ApiError } from '@/lib/apiClient'
 import type { Postulacion } from '@/types'
 
@@ -21,6 +22,7 @@ export function KanbanCard({ postulacion, index }: { postulacion: Postulacion; i
   const abrirDetalleCandidato = useDataStore((s) => s.abrirDetalleCandidato)
   const movePostulacionStage = useDataStore((s) => s.movePostulacionStage)
   const abrirAgenda = useDataStore((s) => s.abrirAgenda)
+  const abrirResultado = useDataStore((s) => s.abrirResultado)
   const descartarManualPostulacion = useDataStore((s) => s.descartarManualPostulacion)
   const deshacerDescarteManualPostulacion = useDataStore((s) => s.deshacerDescarteManualPostulacion)
   const borrarPostulacionCompleta = useDataStore((s) => s.borrarPostulacionCompleta)
@@ -56,6 +58,7 @@ export function KanbanCard({ postulacion, index }: { postulacion: Postulacion; i
     setMenuAbierto(false)
     if (estado === postulacion.estado_pipeline) return
     if (pideAgendarEntrevista(postulacion, estado)) return abrirAgenda(postulacion)
+    if (pideResultadoDeEntrevista(postulacion, estado)) return abrirResultado(postulacion, estado)
     const pregunta = esRetroceso(postulacion.estado_pipeline, estado)
       ? `Esto es un retroceso: ¿mover esta postulación de vuelta a "${etiqueta}"?`
       : '¿Está seguro de avanzar con este candidato a la siguiente etapa?'
@@ -149,6 +152,7 @@ export function KanbanCard({ postulacion, index }: { postulacion: Postulacion; i
                 </span>
               )}
               {postulacion.match_score !== null && <AnilloPorcentaje porcentaje={postulacion.match_score} />}
+              {postulacion.test_psicometrico && <AnilloTest test={postulacion.test_psicometrico} />}
             </div>
           </div>
           <p className="mt-1.5 flex items-center gap-1 text-xs text-slate-500">

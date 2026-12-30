@@ -8,6 +8,21 @@ una funcionalidad que funcione.
 
 ---
 
+## 2026-12-29 — Test psicométrico y resultado de la entrevista
+
+**Hecho**
+- Nadie pasa a Entrevista sin el test psicométrico (PDF, idóneo o no, y porcentaje). «No idóneo» no
+  lo impide.
+- Al salir de Entrevista, o al cerrar el proceso, hay que registrar si el candidato es idóneo.
+- `v1.1.0` puesta en producción el 2026-12-27.
+
+**Verificado**
+- 433 pruebas en verde y las reglas nuevas comprobadas por la API, en la base y en pantalla.
+- La actualización desde `v1.1.0` y su vuelta atrás, sobre una copia desechable de la base local:
+  220 candidatos sin diferencias.
+
+---
+
 ## 2026-12-27 — Antecedentes, entrevistas y certificado de título
 
 **Hecho**

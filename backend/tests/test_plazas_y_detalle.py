@@ -1,4 +1,4 @@
-from tests.test_pipeline import datos_de_entrevista, subir_antecedentes
+from tests.test_pipeline import RESULTADO, datos_de_entrevista, preseleccionar_con_test
 
 
 def _postular(client, vacante, sufijo, cedula):
@@ -26,7 +26,7 @@ def _postulacion_de(client, reclutador_headers, vacante, postulante_id) -> str:
 
 def _hasta_entrevista(client, reclutador_headers, postulacion_id):
     client.post(f"/api/v1/postulaciones/{postulacion_id}/autorizar", headers=reclutador_headers)
-    subir_antecedentes(client, reclutador_headers, postulacion_id)
+    preseleccionar_con_test(client, reclutador_headers, postulacion_id)
     client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
         json={"estado_pipeline": "entrevista", "entrevista": datos_de_entrevista(client, reclutador_headers)},
@@ -56,7 +56,7 @@ def test_sin_plazas_no_hay_limite_para_contratar(client, reclutador_headers, uni
         _hasta_entrevista(client, reclutador_headers, postulacion_id)
         respuesta = client.patch(
             f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
-            json={"estado_pipeline": "contratado"},
+            json={"estado_pipeline": "contratado", "resultado_entrevista": RESULTADO},
             headers=reclutador_headers,
         )
         assert respuesta.status_code == 200
@@ -73,7 +73,7 @@ def test_no_deja_contratar_mas_candidatos_que_plazas(
     _hasta_entrevista(client, reclutador_headers, postulacion_1)
     ok = client.patch(
         f"/api/v1/postulaciones/{postulacion_1}/pipeline-status",
-        json={"estado_pipeline": "contratado"},
+        json={"estado_pipeline": "contratado", "resultado_entrevista": RESULTADO},
         headers=reclutador_headers,
     )
     assert ok.status_code == 200
@@ -83,7 +83,7 @@ def test_no_deja_contratar_mas_candidatos_que_plazas(
     _hasta_entrevista(client, reclutador_headers, postulacion_2)
     bloqueado = client.patch(
         f"/api/v1/postulaciones/{postulacion_2}/pipeline-status",
-        json={"estado_pipeline": "contratado"},
+        json={"estado_pipeline": "contratado", "resultado_entrevista": RESULTADO},
         headers=reclutador_headers,
     )
     assert bloqueado.status_code == 409

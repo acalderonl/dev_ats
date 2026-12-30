@@ -4,7 +4,8 @@ Una fila por cada subida a producción, la más nueva arriba.
 
 | Versión | Fecha | Commit | Qué cambió | Resultado |
 |---|---|---|---|---|
-| v1.0.0 | entre 2026-12-23 y 2026-12-27 | `4f62c80` | Descarte manual, borrado completo, búsqueda por nombre, retroceso de etapa y match con IA | En línea. La web publicada es idéntica a la de este commit |
+| v1.1.0 | 2026-12-27 | `0436c1c` | Antecedentes obligatorios, agenda de entrevistas, validador de título y marca de postulante interno | En línea. Web y API responden con las funciones nuevas |
+| v1.0.0 | entre 2026-12-23 y 2026-12-27 | `4f62c80` | Descarte manual, borrado completo, búsqueda por nombre, retroceso de etapa y match con IA | Reemplazada. La web publicada era idéntica a la de este commit |
 | zip 11 | 2026-12-10 | `4373065` | Pipeline, IA, importación y portal público | Reemplazada. La web publicada era idéntica a la de este commit y la migración de la base coincide |
 
 ## Antes del registro

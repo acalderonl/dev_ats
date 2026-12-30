@@ -3,10 +3,11 @@ import { DragDropContext, Droppable, type DropResult } from '@hello-pangea/dnd'
 import { Loader2, Search, ShieldCheck, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useDataStore } from '@/store/dataStore'
-import { esRetroceso, pideAgendarEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
+import { esRetroceso, pideAgendarEntrevista, pideResultadoDeEntrevista, PIPELINE_STAGES } from '@/lib/pipelineStages'
 import { KanbanCard } from '@/components/kanban/KanbanCard'
 import { DetalleCandidatoPanel } from '@/components/kanban/DetalleCandidatoPanel'
 import { AgendarEntrevistaModal } from '@/components/kanban/AgendarEntrevistaModal'
+import { ResultadoEntrevistaModal } from '@/components/kanban/ResultadoEntrevistaModal'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ApiError } from '@/lib/apiClient'
 import type { EstadoPipeline } from '@/types'
@@ -24,7 +25,8 @@ function normalizar(texto: string): string {
 }
 
 export function PipelineView() {
-  const { postulaciones, vacantes, fetchPostulaciones, fetchVacantes, movePostulacionStage, abrirAgenda } = useDataStore()
+  const { postulaciones, vacantes, fetchPostulaciones, fetchVacantes, movePostulacionStage, abrirAgenda, abrirResultado } =
+    useDataStore()
   const [loading, setLoading] = useState(true)
   const [vacanteFilter, setVacanteFilter] = useState<string>('todas')
   // Busca por nombre en todas las columnas a la vez: si la persona terminó en una
@@ -75,6 +77,7 @@ export function PipelineView() {
     const nuevoEstado = destination.droppableId as EstadoPipeline
     const postulacion = postulaciones.find((p) => p.id === draggableId)
     if (postulacion && pideAgendarEntrevista(postulacion, nuevoEstado)) return abrirAgenda(postulacion)
+    if (postulacion && pideResultadoDeEntrevista(postulacion, nuevoEstado)) return abrirResultado(postulacion, nuevoEstado)
     const etiqueta = PIPELINE_STAGES.find((s) => s.key === nuevoEstado)?.label ?? nuevoEstado
     const pregunta = esRetroceso(estadoActual, nuevoEstado)
       ? `Esto es un retroceso: ¿mover esta postulación de vuelta a "${etiqueta}"?`
@@ -246,6 +249,7 @@ export function PipelineView() {
 
       <DetalleCandidatoPanel />
       <AgendarEntrevistaModal />
+      <ResultadoEntrevistaModal />
     </div>
   )
 }

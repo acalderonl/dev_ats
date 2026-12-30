@@ -33,10 +33,25 @@ export function esRetroceso(origen: EstadoPipeline, destino: EstadoPipeline): bo
 }
 
 /** Si antes de mover a `destino` hay que abrir el modal de la entrevista. A quien
- * todavía no puede llegar ahí (le faltan los antecedentes, o su etapa es definitiva)
+ * todavía no puede llegar ahí (le faltan los antecedentes o el test, o su etapa es definitiva)
  * no se le hace llenar nada: el servidor responde con el motivo. */
 export function pideAgendarEntrevista(p: Postulacion, destino: EstadoPipeline): boolean {
   if (destino !== 'entrevista' || p.estado_pipeline === 'contratado' || p.estado_pipeline === 'descartado') return false
   if (esRetroceso(p.estado_pipeline, destino)) return p.entrevista === null
+  if (!p.test_psicometrico) return false
   return p.estado_pipeline === 'preseleccionado' || !!p.antecedentes?.documento_url
+}
+
+/** Si para mover a `destino` hay que registrar el resultado de la entrevista. Mismas
+ * reglas que `entrevista_service.registrar_resultado_al_mover`: siempre al pasar de
+ * entrevista a evaluaciones, y al cerrar el proceso si todavía no consta. */
+export function pideResultadoDeEntrevista(p: Postulacion, destino: EstadoPipeline): boolean {
+  const origen = p.estado_pipeline
+  if (origen === 'contratado' || origen === 'descartado') return false
+  if (destino === 'evaluaciones') return origen === 'entrevista'
+  if (p.resultado_entrevista) return false
+  if (destino === 'descartado') return origen === 'entrevista' || origen === 'evaluaciones'
+  if (destino !== 'contratado') return false
+  // Desde antes de preselección primero faltan los antecedentes: que conteste el servidor.
+  return !esRetroceso('preseleccionado', origen) || !!p.antecedentes?.documento_url
 }

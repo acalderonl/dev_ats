@@ -29,6 +29,7 @@ from app.services.pipeline_service import (
     validate_transition,
     verificar_antecedentes_subidos,
     verificar_cupo_de_plazas,
+    verificar_test_psicometrico,
 )
 from app.tasks import scoring_tasks
 
@@ -287,6 +288,50 @@ async def registrar_antecedentes(
     return PostulacionOut.from_orm_enriquecido(postulacion)
 
 
+@router.post("/{postulacion_id}/test-psicometrico", response_model=PostulacionOut)
+async def registrar_test_psicometrico(
+    postulacion_id: UUID,
+    file: UploadFile | None = File(None),
+    idoneo: bool = Form(...),
+    porcentaje: int = Form(..., ge=0, le=100),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_roles("super_admin", "reclutador")),
+) -> PostulacionOut:
+    """El test psicométrico: su PDF, si la persona es idónea y el porcentaje que obtuvo.
+
+    Solo se registra o corrige en "preseleccionado"; después queda para consulta. El
+    archivo es obligatorio la primera vez, como en los antecedentes."""
+    postulacion = _get_postulacion_or_404(db, postulacion_id)
+    if postulacion.estado_pipeline != "preseleccionado":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El test psicométrico se registra cuando el candidato está en Preseleccionado.",
+        )
+
+    anterior = (postulacion.test_psicometrico or {}).get("documento_url")
+    if file is None:
+        if anterior is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Sube el PDF del test psicométrico."
+            )
+        url = anterior
+    else:
+        es_pdf = (await file.read(5)) == b"%PDF-"
+        await file.seek(0)
+        if not es_pdf:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="El test psicométrico tiene que ser un archivo PDF."
+            )
+        url = await almacenamiento_service.guardar_documento_de_verificacion(file)
+
+    postulacion.test_psicometrico = {"documento_url": url, "idoneo": idoneo, "porcentaje": porcentaje}
+    db.commit()
+    if anterior != url:
+        almacenamiento_service.borrar_archivo_de_candidato(anterior)
+    db.refresh(postulacion)
+    return PostulacionOut.from_orm_enriquecido(postulacion)
+
+
 @router.delete("/{postulacion_id}", status_code=status.HTTP_204_NO_CONTENT)
 def borrar_postulacion(
     postulacion_id: UUID,
@@ -311,9 +356,13 @@ def actualizar_estado_pipeline(
     postulacion = _get_postulacion_or_404(db, postulacion_id)
     validate_transition(postulacion.estado_pipeline, payload.estado_pipeline)
     verificar_antecedentes_subidos(db, postulacion, payload.estado_pipeline)
+    verificar_test_psicometrico(postulacion, payload.estado_pipeline)
     verificar_cupo_de_plazas(db, postulacion, payload.estado_pipeline)
     entrevista_service.agendar_al_mover(
         db, postulacion, payload.estado_pipeline, payload.entrevista, usuario_id=current_user.id
+    )
+    entrevista_service.registrar_resultado_al_mover(
+        postulacion, payload.estado_pipeline, payload.resultado_entrevista, current_user
     )
     postulacion.estado_pipeline = payload.estado_pipeline
     db.commit()
