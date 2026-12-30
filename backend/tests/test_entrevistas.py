@@ -2,15 +2,14 @@
 
 import pytest
 
-from tests.test_pipeline import _crear_postulacion, datos_de_entrevista, subir_antecedentes
+from tests.test_pipeline import _crear_postulacion, RESULTADO, datos_de_entrevista, preseleccionar_con_test
 
 
 @pytest.fixture()
 def postulacion_id(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante) -> str:
-    """Un candidato ya preseleccionado."""
+    """Un candidato preseleccionado y con el test: solo le falta agendar."""
     pid = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
-    subir_antecedentes(client, reclutador_headers, pid)
-    assert _mover(client, pid, reclutador_headers, "preseleccionado").status_code == 200
+    preseleccionar_con_test(client, reclutador_headers, pid)
     return pid
 
 
@@ -19,10 +18,10 @@ def entrevistador_id(client, entrevistador_headers) -> str:
     return client.get("/api/v1/auth/me", headers=entrevistador_headers).json()["id"]
 
 
-def _mover(client, postulacion_id, headers, estado, entrevista=None):
+def _mover(client, postulacion_id, headers, estado, entrevista=None, resultado=None):
     return client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
-        json={"estado_pipeline": estado, "entrevista": entrevista},
+        json={"estado_pipeline": estado, "entrevista": entrevista, "resultado_entrevista": resultado},
         headers=headers,
     )
 
@@ -113,7 +112,7 @@ def test_la_entrevista_aparece_solo_a_quien_entrevista(
 def test_quien_sale_de_la_etapa_deja_la_agenda_y_puede_volver(client, reclutador_headers, postulacion_id):
     datos = datos_de_entrevista(client, reclutador_headers)
     _mover(client, postulacion_id, reclutador_headers, "entrevista", datos)
-    _mover(client, postulacion_id, reclutador_headers, "evaluaciones")
+    _mover(client, postulacion_id, reclutador_headers, "evaluaciones", resultado=RESULTADO)
     assert postulacion_id not in _agenda(client, reclutador_headers)
     cambio = client.put(f"/api/v1/postulaciones/{postulacion_id}/entrevista", json=datos, headers=reclutador_headers)
     assert cambio.status_code == 409

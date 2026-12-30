@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
@@ -17,6 +18,18 @@ class EntrevistaOut(BaseModel):
     fecha_hora: datetime
     entrevistador_id: UUID
     entrevistador_nombre: str
+
+
+class ResultadoEntrevistaRegistrar(BaseModel):
+    idoneo: bool
+    # La casilla "he leído lo mencionado": sin marcarla no se registra.
+    leido: Literal[True]
+
+
+class ResultadoEntrevistaOut(BaseModel):
+    idoneo: bool
+    registrado_por: str
+    registrado_en: datetime
 
 
 class EntrevistaEnAgendaOut(EntrevistaOut):

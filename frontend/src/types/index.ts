@@ -481,6 +481,12 @@ export interface Entrevista extends AgendaDeEntrevista {
   entrevistador_nombre: string
 }
 
+/** `leido` es la casilla "He leído lo mencionado". */
+export interface ResultadoDeEntrevista {
+  idoneo: boolean
+  leido: true
+}
+
 export interface EntrevistaEnAgenda extends Entrevista {
   postulacion_id: string
   candidato: string
@@ -512,6 +518,10 @@ export interface Postulacion {
   antecedentes: { documento_url: string | null; observacion: string | null; con_observacion: boolean } | null
   /** Día, hora y entrevistador. `null` si nunca se agendó. */
   entrevista: Entrevista | null
+  /** `null` mientras no se haya registrado. */
+  resultado_entrevista: { idoneo: boolean; registrado_por: string; registrado_en: string } | null
+  /** `null` mientras no se haya registrado. */
+  test_psicometrico: { documento_url: string; idoneo: boolean; porcentaje: number } | null
   autorizado_por: string | null
   fecha_autorizacion: string | null
   estado_pipeline: EstadoPipeline

@@ -15,6 +15,7 @@ import type {
   Vacante,
   Verificacion,
   VistaPreviaDelPost,
+  ResultadoDeEntrevista,
   RolNombre,
 } from '@/types'
 import { cargosService, type CargoCreate } from '@/services/cargosService'
@@ -42,6 +43,8 @@ interface DataState {
   detalleCandidatoCargando: boolean
   /** El candidato cuya entrevista se está agendando: abre el modal. */
   agendando: Postulacion | null
+  /** A quién se le está registrando el resultado de la entrevista, y a dónde va después. */
+  resultadoPendiente: { postulacion: Postulacion; destino: EstadoPipeline } | null
   usuarios: Usuario[]
 
   fetchCargos: () => Promise<void>
@@ -87,6 +90,10 @@ interface DataState {
   cerrarAgenda: () => void
   /** Agenda y pasa a "entrevista"; si ya estaba en esa etapa, solo cambia los datos. */
   agendarEntrevista: (postulacion: Postulacion, datos: AgendaDeEntrevista) => Promise<void>
+  abrirResultado: (postulacion: Postulacion, destino: EstadoPipeline) => void
+  cerrarResultado: () => void
+  /** Registra el resultado y mueve al candidato, las dos cosas a la vez. */
+  registrarResultado: (id: string, destino: EstadoPipeline, resultado: ResultadoDeEntrevista) => Promise<void>
   descartarManualPostulacion: (id: string) => Promise<void>
   deshacerDescarteManualPostulacion: (id: string) => Promise<void>
   borrarPostulacionCompleta: (id: string) => Promise<void>
@@ -104,6 +111,12 @@ interface DataState {
   generarAnalisisIA: (postulacionId: string) => Promise<void>
 
   registrarAntecedentes: (postulacionId: string, file: File | null, observacion: string) => Promise<void>
+  registrarTestPsicometrico: (
+    postulacionId: string,
+    file: File | null,
+    idoneo: boolean,
+    porcentaje: number
+  ) => Promise<void>
 
   fetchVerificaciones: (postulacionId: string) => Promise<void>
   subirDocumentoVerificacion: (postulacionId: string, verificacionId: string, file: File) => Promise<void>
@@ -136,6 +149,7 @@ export const useDataStore = create<DataState>((set, get) => ({
   detalleCandidato: null,
   detalleCandidatoCargando: false,
   agendando: null,
+  resultadoPendiente: null,
   usuarios: [],
 
   fetchCargos: async () => set({ cargos: await cargosService.list() }),
@@ -252,7 +266,7 @@ export const useDataStore = create<DataState>((set, get) => ({
     const actualizada =
       estado_pipeline === 'entrevista'
         ? await entrevistasService.reagendar(id, datos)
-        : await postulacionesService.cambiarEstado(id, 'entrevista', datos)
+        : await postulacionesService.cambiarEstado(id, 'entrevista', { entrevista: datos })
     set((s) => ({
       agendando: null,
       detalleCandidato:
@@ -261,6 +275,23 @@ export const useDataStore = create<DataState>((set, get) => ({
               ...s.detalleCandidato,
               estado_pipeline: actualizada.estado_pipeline,
               entrevista: actualizada.entrevista,
+            }
+          : s.detalleCandidato,
+    }))
+    await get().fetchPostulaciones()
+  },
+  abrirResultado: (postulacion, destino) => set({ resultadoPendiente: { postulacion, destino } }),
+  cerrarResultado: () => set({ resultadoPendiente: null }),
+  registrarResultado: async (id, destino, resultado) => {
+    const actualizada = await postulacionesService.cambiarEstado(id, destino, { resultado_entrevista: resultado })
+    set((s) => ({
+      resultadoPendiente: null,
+      detalleCandidato:
+        s.detalleCandidato?.id === id
+          ? {
+              ...s.detalleCandidato,
+              estado_pipeline: actualizada.estado_pipeline,
+              resultado_entrevista: actualizada.resultado_entrevista,
             }
           : s.detalleCandidato,
     }))
@@ -289,6 +320,15 @@ export const useDataStore = create<DataState>((set, get) => ({
     set((s) =>
       s.detalleCandidato?.id === id
         ? { detalleCandidato: { ...s.detalleCandidato, antecedentes: actualizada.antecedentes } }
+        : {}
+    )
+    await get().fetchPostulaciones()
+  },
+  registrarTestPsicometrico: async (id, file, idoneo, porcentaje) => {
+    const actualizada = await postulacionesService.registrarTestPsicometrico(id, file, idoneo, porcentaje)
+    set((s) =>
+      s.detalleCandidato?.id === id
+        ? { detalleCandidato: { ...s.detalleCandidato, test_psicometrico: actualizada.test_psicometrico } }
         : {}
     )
     await get().fetchPostulaciones()

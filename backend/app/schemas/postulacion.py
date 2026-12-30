@@ -5,8 +5,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.schemas.cargo import PreguntaFiltroOut
-from app.schemas.entrevista import EntrevistaAgendar, EntrevistaOut
+from app.schemas.entrevista import (
+    EntrevistaAgendar,
+    EntrevistaOut,
+    ResultadoEntrevistaOut,
+    ResultadoEntrevistaRegistrar,
+)
 from app.schemas.postulante import PostulanteOut, VideoRespuesta
+from app.schemas.test_psicometrico import TestPsicometricoOut
 from app.schemas.titulo import CertificadoDeTitulo
 from app.schemas.verificacion import AntecedentesOut
 from app.services import verificacion_service
@@ -54,6 +60,8 @@ class PostulacionOut(BaseModel):
     antecedentes: AntecedentesOut | None = None
     # `None` mientras no se haya agendado.
     entrevista: EntrevistaOut | None = None
+    test_psicometrico: TestPsicometricoOut | None = None
+    resultado_entrevista: ResultadoEntrevistaOut | None = None
 
     @classmethod
     def from_orm_enriquecido(cls, postulacion) -> "PostulacionOut":
@@ -82,6 +90,8 @@ class PostulacionOut(BaseModel):
             vacante_titulo=convocatoria.vacante.titulo,
             es_interna=postulacion.es_interna,
             antecedentes=verificacion_service.antecedentes_de(postulacion),
+            test_psicometrico=postulacion.test_psicometrico,
+            resultado_entrevista=postulacion.resultado_entrevista,
             entrevista=EntrevistaOut.model_validate(postulacion.entrevista) if postulacion.entrevista else None,
         )
 
@@ -116,3 +126,5 @@ class PipelineStatusUpdate(BaseModel):
     estado_pipeline: EstadoPipeline
     # Obligatoria para entrar a "entrevista"; en el resto de etapas se ignora.
     entrevista: EntrevistaAgendar | None = None
+    # Al pasar de "entrevista" a "evaluaciones", y al cerrar el proceso si aún no consta.
+    resultado_entrevista: ResultadoEntrevistaRegistrar | None = None

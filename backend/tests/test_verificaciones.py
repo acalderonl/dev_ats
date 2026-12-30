@@ -1,4 +1,4 @@
-from tests.test_pipeline import _crear_postulacion, datos_de_entrevista, subir_antecedentes
+from tests.test_pipeline import _crear_postulacion, datos_de_entrevista, preseleccionar_con_test, subir_antecedentes
 
 
 def _llevar_a_evaluaciones(client, postulacion_id, reclutador_headers, observacion=""):
@@ -130,7 +130,7 @@ def test_entrar_a_entrevista_ya_crea_las_pendientes(
 ):
     """La entrevista va antes que las evaluaciones: no hay que esperar a la segunda."""
     postulacion_id = _crear_postulacion(client, reclutador_headers, unique_suffix, crear_cargo, crear_vacante)
-    subir_antecedentes(client, reclutador_headers, postulacion_id)
+    preseleccionar_con_test(client, reclutador_headers, postulacion_id)
     client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
         json={"estado_pipeline": "entrevista", "entrevista": datos_de_entrevista(client, reclutador_headers)},

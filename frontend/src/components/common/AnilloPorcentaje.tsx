@@ -3,9 +3,18 @@ const CIRCUNFERENCIA = 2 * Math.PI * RADIO
 
 /** El match_score de una postulación, como anillo de progreso en vez de una
  *  etiqueta plana: verde si lo cumple bien, ámbar a medias, rojo si está lejos. */
-export function AnilloPorcentaje({ porcentaje, size = 28 }: { porcentaje: number; size?: number }) {
+export function AnilloPorcentaje({
+  porcentaje,
+  size = 28,
+  color: colorFijo,
+}: {
+  porcentaje: number
+  size?: number
+  /** Para cuando el color no depende del número. */
+  color?: string
+}) {
   const valor = Math.max(0, Math.min(100, porcentaje))
-  const color = valor >= 70 ? '#16a34a' : valor >= 40 ? '#d97706' : '#dc2626'
+  const color = colorFijo ?? (valor >= 70 ? '#16a34a' : valor >= 40 ? '#d97706' : '#dc2626')
   const offset = CIRCUNFERENCIA - (valor / 100) * CIRCUNFERENCIA
 
   return (

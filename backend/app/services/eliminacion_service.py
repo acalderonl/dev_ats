@@ -45,6 +45,7 @@ def borrar_postulante(db: Session, postulante_id) -> None:
     archivos += [v.documento_url for v in verificaciones]
     for postulacion in postulante.postulaciones:
         archivos.append(postulacion.documento_nivel_educacion_url)
+        archivos.append((postulacion.test_psicometrico or {}).get("documento_url"))
         archivos += [vr.get("video_url") for vr in postulacion.video_respuestas]
 
     # Primero la base: `postulante_id` en `postulaciones` no tiene `ondelete`

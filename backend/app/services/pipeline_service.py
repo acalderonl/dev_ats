@@ -17,7 +17,10 @@ puede mover a ningún otro estado (cuenta contra el cupo de plazas de la vacante
 ver `verificar_cupo_de_plazas`), y una vez "descartado" tampoco se puede reactivar.
 Y una condición para avanzar: nadie llega a "preseleccionado" sin los antecedentes
 penales subidos (ver `verificar_antecedentes_subidos`), ni entra a "entrevista" sin
-fecha, hora y entrevistador (ver `entrevista_service.agendar_al_mover`).
+fecha, hora y entrevistador (ver `entrevista_service.agendar_al_mover`) ni sin el test
+psicométrico (ver `verificar_test_psicometrico`). El resultado de la entrevista se pide
+al salir de ella y, a más tardar, al cerrar el proceso
+(ver `entrevista_service.registrar_resultado_al_mover`).
 """
 
 from fastapi import HTTPException, status
@@ -90,6 +93,23 @@ def verificar_antecedentes_subidos(db: Session, postulacion: Postulacion, estado
             detail=(
                 "Primero sube la validación de antecedentes penales en el panel del candidato. "
                 "Sin ella no puede pasar a Preseleccionado."
+            ),
+        )
+
+
+def verificar_test_psicometrico(postulacion: Postulacion, estado_destino: str) -> None:
+    """Nadie avanza a "entrevista" sin el test psicométrico (regla del dueño, 2026-12-29).
+
+    Que sea "No idóneo" no lo impide. Pasar directo a "evaluaciones" sí se permite sin él.
+    """
+    if estado_destino != "entrevista" or postulacion.test_psicometrico is not None:
+        return
+    if ORDERED_STAGES.index(postulacion.estado_pipeline) < ORDERED_STAGES.index("entrevista"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Primero carga el test psicométrico en el panel del candidato, en la etapa Preseleccionado. "
+                "Sin él no puede pasar a Entrevista."
             ),
         )
 

@@ -35,6 +35,26 @@ def subir_antecedentes(client, headers, postulacion_id: str, observacion: str = 
     assert respuesta.status_code == 200, respuesta.text
 
 
+RESULTADO = {"idoneo": True, "leido": True}
+
+
+def preseleccionar_con_test(client, headers, postulacion_id: str) -> None:
+    """Deja al candidato en "preseleccionado" con todo lo que hace falta para la entrevista."""
+    subir_antecedentes(client, headers, postulacion_id)
+    client.patch(
+        f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
+        json={"estado_pipeline": "preseleccionado"},
+        headers=headers,
+    )
+    respuesta = client.post(
+        f"/api/v1/postulaciones/{postulacion_id}/test-psicometrico",
+        files={"file": ("test.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
+        data={"idoneo": "true", "porcentaje": "80"},
+        headers=headers,
+    )
+    assert respuesta.status_code == 200, respuesta.text
+
+
 def datos_de_entrevista(client, headers, dias: int = 3) -> dict:
     """Lo que pide el modal para pasar a "entrevista"."""
     entrevistador = client.get("/api/v1/entrevistas/entrevistadores", headers=headers).json()[0]
@@ -56,11 +76,11 @@ def test_nace_directo_en_postulacion_revisada_y_avanza_sin_autorizar(
 
     avanzar = client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
-        json={"estado_pipeline": "entrevista", "entrevista": datos_de_entrevista(client, reclutador_headers)},
+        json={"estado_pipeline": "preseleccionado"},
         headers=reclutador_headers,
     )
     assert avanzar.status_code == 200
-    assert avanzar.json()["estado_pipeline"] == "entrevista"
+    assert avanzar.json()["estado_pipeline"] == "preseleccionado"
 
 
 def test_puede_retroceder_entre_etapas_intermedias(
@@ -93,7 +113,7 @@ def test_no_se_puede_mover_desde_contratado(client, reclutador_headers, unique_s
     subir_antecedentes(client, reclutador_headers, postulacion_id)
     client.patch(
         f"/api/v1/postulaciones/{postulacion_id}/pipeline-status",
-        json={"estado_pipeline": "contratado"},
+        json={"estado_pipeline": "contratado", "resultado_entrevista": RESULTADO},
         headers=reclutador_headers,
     )
 
